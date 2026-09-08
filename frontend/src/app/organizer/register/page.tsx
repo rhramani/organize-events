@@ -1,7 +1,7 @@
 "use client";
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowLeft, Building2, Mail, Phone, Lock, CheckCircle2, Loader2, Sparkles } from 'lucide-react';
+import { ArrowLeft, Building2, Mail, Phone, Lock, CheckCircle2, Loader2, Sparkles, Clock } from 'lucide-react';
 import Link from 'next/link';
 import axios from 'axios';
 import toast from 'react-hot-toast';
@@ -32,14 +32,14 @@ const OrganizerRegister = () => {
 
     setLoading(true);
     try {
-      await axios.post('http://localhost:5000/api/organizer/register', {
+      const res = await axios.post('http://localhost:5000/api/organizer/register', {
         name: formData.name,
         email: formData.email,
         mobile: formData.mobile,
         password: formData.password
       });
       setSuccess(true);
-      toast.success('Organizer Profile successfully initialized!');
+      toast.success(res.data?.message || 'Registration submitted for administrator review!');
     } catch (error: any) {
       toast.error(error.response?.data?.message || 'Registration failed. Please verify credentials.');
     } finally {
@@ -48,7 +48,7 @@ const OrganizerRegister = () => {
   };
 
   return (
-    <div className="min-h-screen pt-24 px-6 pb-20 bg-slate-50 flex items-center justify-center">
+    <div className="min-h-screen pt-24 px-4 sm:px-6 pb-20 bg-slate-50 flex items-center justify-center">
       <div className="max-w-md w-full mx-auto">
         <Link href="/" className="inline-flex items-center gap-2 text-gray-500 hover:text-primary font-bold transition-colors mb-6 group text-sm">
           <ArrowLeft className="w-4 h-4 group-hover:-translate-x-1 transition-transform" />
@@ -58,29 +58,50 @@ const OrganizerRegister = () => {
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
-          className="glass-card p-8 md:p-10 border border-slate-200/80 shadow-xl relative overflow-hidden"
+          className="glass-card p-6 sm:p-10 border border-slate-200/80 shadow-xl relative overflow-hidden rounded-2xl sm:rounded-4xl"
         >
-          {/* Decorative Sparkle Ribbon */}
-          <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-primary via-teal-400 to-emerald-500" />
+          {/* Decorative Ribbon */}
+          <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-amber-500 via-teal-400 to-primary" />
 
           {success ? (
             <div className="text-center py-8 space-y-6">
-              <div className="w-20 h-20 bg-emerald-500/10 rounded-full flex items-center justify-center mx-auto border border-emerald-500/20">
-                <CheckCircle2 className="w-10 h-10 text-emerald-500" />
+              <div className="w-20 h-20 bg-amber-500/10 rounded-full flex items-center justify-center mx-auto border border-amber-500/20">
+                <Clock className="w-10 h-10 text-amber-600 animate-pulse" />
               </div>
               <div className="space-y-2">
-                <h3 className="text-2xl font-black text-slate-900">Account Initialized</h3>
+                <span className="inline-block px-3 py-1 bg-amber-100 text-amber-800 text-xs font-black rounded-full uppercase tracking-wider">
+                  Pending Admin Approval
+                </span>
+                <h3 className="text-2xl font-black text-slate-900">Application Under Review</h3>
                 <p className="text-sm text-gray-500 leading-relaxed font-medium">
-                  Your enterprise organizer credentials have been issued. Login to access your dynamic ticketing dashboard, manage staff teams, and unlock wallet subscriptions.
+                  Your organizer registration request has been submitted to the platform administrator.
                 </p>
               </div>
 
-              <div className="pt-4">
+              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200/70 text-left space-y-2">
+                <div className="text-xs text-slate-600">
+                  <span className="font-bold text-slate-900">Entity:</span> {formData.name}
+                </div>
+                <div className="text-xs text-slate-600">
+                  <span className="font-bold text-slate-900">Registered Email:</span> {formData.email}
+                </div>
+                <p className="text-[11px] text-amber-700 font-medium pt-1 border-t border-slate-200">
+                  ⚡ Once approved by the administrator, your login credentials will be dispatched to this email address.
+                </p>
+              </div>
+
+              <div className="pt-2 flex flex-col gap-2.5">
                 <Link
                   href="/login"
-                  className="block w-full bg-primary hover:bg-primary-hover text-white font-bold py-4 rounded-xl text-center shadow-lg shadow-primary/20 transition-all"
+                  className="block w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-3.5 rounded-xl text-center shadow-md transition-all text-xs uppercase tracking-wider"
                 >
-                  Proceed to Secure Login
+                  Go to Login Page
+                </Link>
+                <Link
+                  href="/"
+                  className="block w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-3.5 rounded-xl text-center transition-all text-xs uppercase tracking-wider"
+                >
+                  Return to Home
                 </Link>
               </div>
             </div>
@@ -117,7 +138,7 @@ const OrganizerRegister = () => {
                     <Mail className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
                     <input
                       type="email"
-                      placeholder="events@company.com"
+                      placeholder="abc@gmail.com"
                       value={formData.email}
                       onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                       className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-primary text-slate-900 rounded-xl py-3 pl-11 pr-4 font-bold text-sm outline-none transition-all placeholder:text-slate-400 shadow-xs"

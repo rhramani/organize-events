@@ -1,20 +1,28 @@
 "use client";
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import Hero from "@/components/sections/Hero";
-import Footer from "@/components/sections/Footer";
 import axios from 'axios';
 import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Calendar, MapPin, ArrowRight, Play, CheckCircle2, ChevronDown, HelpCircle, Shield, Zap, Globe } from 'lucide-react';
+import { 
+  Calendar, 
+  MapPin, 
+  ArrowRight, 
+  Play, 
+  CheckCircle2, 
+  ChevronDown, 
+  HelpCircle, 
+  Shield, 
+  Zap, 
+  Globe,
+  Sparkles,
+  Radio,
+  History,
+  Search,
+  X,
+  Filter
+} from 'lucide-react';
 
-const PARTNERS = [
-  { name: 'Microsoft', logo: '/logos/microsoft.svg' },
-  { name: 'Google', logo: '/logos/google.svg' },
-  { name: 'Amazon', logo: '/logos/amazon.svg' },
-  { name: 'Spotify', logo: '/logos/spotify.svg' },
-  { name: 'Nvidia', logo: '/logos/nvidia.svg' },
-  { name: 'Meta', logo: '/logos/meta.svg' }
-];
 
 const FAQS = [
   {
@@ -40,11 +48,113 @@ export default function Home() {
   const [globalStats, setGlobalStats] = useState<any>({ 
     entrancesToday: 0,
     sponsors: [],
-    features: [],
-    hero: { badge: '', title: '', description: '' }
+    features: [
+      { title: "Smart Gate Tracking", desc: "Monitor entry flow across multiple entrances in real-time with zero latency." },
+      { title: "Secure Passports", desc: "Signed JWT-based QR codes prevent fraud and duplicate entries effortlessly." },
+      { title: "Dynamic Branding", desc: "Customizable interfaces that adapt to your event's unique visual identity." }
+    ],
+    hero: {
+      badge: "All-in-One Event Management Platform & Services",
+      title: "Simplify Your Event Experience",
+      description: "The complete event management infrastructure — providing digital QR ticketing, ultra-fast gate check-in, real-time sales analytics, and seamless attendee registration for organizers and guests worldwide."
+    }
   });
   const [loading, setLoading] = useState(true);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+
+  // Event Filter States
+  const [statusFilter, setStatusFilter] = useState<'upcoming' | 'ongoing' | 'past' | 'all'>('all');
+  const [eventSearch, setEventSearch] = useState<string>('');
+
+  // Helper to determine status: upcoming | ongoing | past
+  const getEventStatus = (event: any): 'upcoming' | 'ongoing' | 'past' => {
+    const now = new Date();
+    let start: Date;
+    let end: Date;
+
+    if (event.startDate) {
+      const startTime = event.startTime || '00:00';
+      start = new Date(`${event.startDate}T${startTime}:00`);
+      if (isNaN(start.getTime()) && event.dateTime) {
+        start = new Date(event.dateTime);
+      }
+    } else if (event.dateTime) {
+      start = new Date(event.dateTime);
+    } else {
+      start = new Date();
+    }
+
+    if (event.startDate && event.endTime) {
+      end = new Date(`${event.startDate}T${event.endTime}:00`);
+      if (isNaN(end.getTime())) {
+        end = new Date(start.getTime() + 5 * 60 * 60 * 1000);
+      }
+    } else {
+      end = new Date(start.getTime() + 5 * 60 * 60 * 1000);
+    }
+
+    const todayStr = now.toISOString().slice(0, 10);
+    const eventDateStr = event.startDate || (start ? start.toISOString().slice(0, 10) : '');
+
+    if (eventDateStr === todayStr) {
+      if (now <= end || now.getTime() < new Date(`${todayStr}T23:59:59`).getTime()) {
+        return 'ongoing';
+      }
+    }
+
+    if (now >= start && now <= end) {
+      return 'ongoing';
+    }
+
+    if (start > now) {
+      return 'upcoming';
+    }
+
+    return 'past';
+  };
+
+  // Status counts calculation
+  const statusCounts = useMemo(() => {
+    const counts = { all: events.length, upcoming: 0, ongoing: 0, past: 0 };
+    events.forEach(e => {
+      const s = getEventStatus(e);
+      counts[s] = (counts[s] || 0) + 1;
+    });
+    return counts;
+  }, [events]);
+
+  // Filtered events calculation
+  const filteredEvents = useMemo(() => {
+    const list = events.filter(e => {
+      // 1. Status Filter
+      if (statusFilter !== 'all') {
+        const s = getEventStatus(e);
+        if (s !== statusFilter) return false;
+      }
+
+      // 2. Search Filter
+      if (eventSearch.trim()) {
+        const query = eventSearch.toLowerCase().trim();
+        const titleMatch = (e.title || '').toLowerCase().includes(query);
+        const venueMatch = (e.venue || e.location || '').toLowerCase().includes(query);
+        const cityMatch = (e.city || '').toLowerCase().includes(query);
+        if (!titleMatch && !venueMatch && !cityMatch) return false;
+      }
+
+      return true;
+    });
+
+    // Priority sort: Ongoing (0) -> Upcoming (1) -> Past (2)
+    return [...list].sort((a, b) => {
+      const order = { ongoing: 0, upcoming: 1, past: 2 };
+      const sA = getEventStatus(a);
+      const sB = getEventStatus(b);
+      if (order[sA] !== order[sB]) {
+        return order[sA] - order[sB];
+      }
+      return new Date(b.dateTime || 0).getTime() - new Date(a.dateTime || 0).getTime();
+    });
+  }, [events, statusFilter, eventSearch]);
 
   // Contact Form State
   const [contactForm, setContactForm] = useState({ name: '', email: '', mobile: '', message: '' });
@@ -77,53 +187,25 @@ export default function Home() {
         setEvents(eventsRes.data.events || eventsRes.data);
         setGlobalStats(statsRes.data);
       } catch (error) {
-        console.warn('API Error: Backend might be offline. Using fallback states.');
-        // Fallback for demo
+        console.warn('API Error: Backend might be offline.');
         setGlobalStats({
-          entrancesToday: 840,
-          sponsors: ['Microsoft', 'Google', 'Amazon', 'Spotify', 'Nvidia', 'Meta'],
+          entrancesToday: 0,
+          totalEvents: 0,
+          totalUsers: 0,
+          totalRegistrations: 0,
+          sponsors: [],
           features: [
             { title: "Smart Gate Tracking", desc: "Monitor entry flow across multiple entrances in real-time with zero latency." },
             { title: "Secure Passports", desc: "Signed JWT-based QR codes prevent fraud and duplicate entries effortlessly." },
             { title: "Dynamic Branding", desc: "Customizable interfaces that adapt to your event's unique visual identity." }
           ],
           hero: {
-            badge: "Next Generation Event Management",
+            badge: "All-in-One Event Management Platform & Services",
             title: "Simplify Your Event Experience",
-            description: "The all-in-one platform for registration, secure QR ticketing, and real-time gate validation. Built for scale, designed for excellence."
+            description: "The complete event management infrastructure — providing digital QR ticketing, ultra-fast gate check-in, real-time sales analytics, and seamless attendee registration for organizers and guests worldwide."
           }
         });
-
-        // Fallback Events
-        setEvents([
-          {
-            _id: 'fallback-1',
-            title: 'Global Tech Summit 2024',
-            description: 'Join the world\'s leading innovators for a three-day journey into the future of technology, AI, and sustainable energy.',
-            dateTime: new Date(Date.now() + 86400000 * 10).toISOString(),
-            venue: 'Silicon Valley Convention Center',
-            bannerUrl: 'https://images.unsplash.com/photo-1540575861501-7ad0582373f3?q=80&w=2070&auto=format&fit=crop',
-            ticketsBreakdown: [{ category: 'Tech Pass', price: 2999 }]
-          },
-          {
-            _id: 'fallback-2',
-            title: 'Neon Nights Music Festival',
-            description: 'Experience an unforgettable night of electronic music, immersive art installations, and breathtaking laser shows.',
-            dateTime: new Date(Date.now() + 86400000 * 15).toISOString(),
-            venue: 'Underground Arena, London',
-            bannerUrl: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?q=80&w=2070&auto=format&fit=crop',
-            ticketsBreakdown: [{ category: 'GA Pass', price: 1499 }]
-          },
-          {
-            _id: 'fallback-3',
-            title: 'Modern Art Expo',
-            description: 'A curated collection of contemporary masterpieces from rising stars and established legends in the art world.',
-            dateTime: new Date(Date.now() + 86400000 * 20).toISOString(),
-            venue: 'The Grand Gallery, Paris',
-            bannerUrl: 'https://images.unsplash.com/photo-1531058020387-3be344556be6?q=80&w=2070&auto=format&fit=crop',
-            ticketsBreakdown: [{ category: 'Entry Pass', price: 499 }]
-          }
-        ]);
+        setEvents([]);
       } finally {
         setLoading(false);
       }
@@ -135,154 +217,280 @@ export default function Home() {
     <div className="min-h-screen bg-background">
       <Hero data={globalStats.hero} />
       
-      {/* Dynamic Trust Marquee */}
-      <div className="bg-slate-900 py-10 border-y border-white/5 overflow-hidden">
-        <div className="flex whitespace-nowrap gap-20 animate-scroll">
-          {[...PARTNERS, ...PARTNERS].map((partner, i) => (
-            <div key={i} className="flex items-center gap-4 group cursor-default">
-              <div className="w-8 h-8 bg-white/10 rounded-lg flex items-center justify-center font-black text-white/40 group-hover:text-primary group-hover:bg-primary/20 transition-all uppercase text-[10px]">EP</div>
-              <span className="text-white/20 font-black uppercase tracking-[0.4em] group-hover:text-white/60 transition-colors">{partner.name}</span>
-            </div>
-          ))}
-        </div>
-      </div>
 
-      {/* Featured Events Section */}
-      <section id="events" className="max-w-7xl mx-auto px-6 py-32 scroll-mt-24">
-        <div className="flex flex-col md:flex-row md:items-end justify-between mb-16 gap-4">
+      {/* Featured Events Section with Filters */}
+      <section id="events" className="w-full max-w-[1720px] mx-auto px-6 sm:px-10 lg:px-14 xl:px-18 py-16 sm:py-24 scroll-mt-24">
+        {/* Section Header */}
+        <div className="flex flex-col md:flex-row md:items-end justify-between mb-8 sm:mb-12 gap-6">
           <div>
-            <h2 className="text-3xl md:text-5xl font-black text-foreground tracking-tight">Upcoming <span className="text-primary">Experiences</span></h2>
-            <p className="text-foreground/60 font-medium mt-4 max-w-lg">Discover and join the most anticipated events happening now in your city.</p>
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-primary/10 border border-primary/20 text-primary text-xs font-bold uppercase tracking-wider mb-3">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Event Discovery</span>
+            </div>
+            <h2 className="text-3xl md:text-5xl font-black text-foreground tracking-tight">
+              {statusFilter === 'upcoming' && <>Upcoming <span className="text-primary">Experiences</span></>}
+              {statusFilter === 'ongoing' && <>Happening Now <span className="text-emerald-600">(Live Events)</span></>}
+              {statusFilter === 'past' && <>Past <span className="text-slate-600">Events Archive</span></>}
+              {statusFilter === 'all' && <>All <span className="text-primary">Events & Experiences</span></>}
+            </h2>
+            <p className="text-foreground/60 font-medium mt-3 max-w-xl text-sm sm:text-base">
+              Explore curated summits, live concerts, and exclusive cultural festivals happening in your city.
+            </p>
           </div>
-          <Link href="/events" className="bg-primary/5 border border-primary/10 text-primary px-8 py-4 rounded-2xl font-black hover:bg-primary hover:text-white transition-all flex items-center gap-2 group text-xs uppercase tracking-widest shadow-xl shadow-primary/5">
-            Explore All Events <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+          
+          <Link 
+            href="/events" 
+            className="self-start md:self-auto bg-primary/5 border border-primary/15 text-primary hover:bg-primary hover:text-white px-7 py-3.5 rounded-2xl font-black transition-all flex items-center gap-2 group text-xs uppercase tracking-widest shadow-sm"
+          >
+            <span>Explore Events</span>
+            <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
           </Link>
         </div>
-        
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 md:gap-10">
-            {events.length > 0 ? events.slice(0, 3).map((event, index) => (
-            <div key={event._id} className="bg-white border border-black/5 rounded-[3rem] overflow-hidden group hover:shadow-2xl hover:shadow-primary/5 transition-all duration-500 flex flex-col hover:-translate-y-2">
-              <div className="h-72 bg-slate-100 relative overflow-hidden">
-                 <img 
-                   src={event.bannerUrl || (index % 3 === 0 ? '/concert.png' : index % 3 === 1 ? '/tech.png' : '/art.png')} 
-                   alt={event.title}
-                   className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700"
-                 />
-                 <div className="absolute inset-0 bg-gradient-to-t from-slate-900/80 via-slate-900/20 to-transparent z-10" />
-                 <div className="absolute bottom-6 left-6 z-20 flex items-center gap-2">
-                   <span className="bg-primary text-white text-[9px] font-black px-3 py-1.5 rounded-lg uppercase tracking-widest shadow-lg shadow-primary/20 border border-white/10">
-                     {event.ticketsBreakdown?.[0]?.category || event.tickets?.[0]?.category || 'Official Event'}
-                   </span>
-                   {(event.price || event.ticketsBreakdown?.[0]?.price) && (
-                     <span className="bg-white/20 backdrop-blur-md text-white text-[9px] font-black px-2.5 py-1.5 rounded-lg border border-white/10">
-                       ₹{event.price || event.ticketsBreakdown?.[0]?.price}
-                     </span>
-                   )}
-                 </div>
-              </div>
-              <div className="p-10 flex-1 flex flex-col">
-                <h3 title={event.title} className="text-2xl font-black mb-3 text-foreground group-hover:text-primary transition-colors line-clamp-1 tracking-tight">{event.title}</h3>
-                <p title={event.description} className="text-foreground/60 text-sm mb-10 line-clamp-2 font-medium leading-relaxed">{event.description}</p>
-                <div className="flex items-center justify-between mt-auto pt-8 border-t border-slate-50">
-                  <div className="space-y-2">
-                    <p className="text-foreground font-black text-xs flex items-center gap-2.5">
-                       <Calendar className="w-4 h-4 text-primary" />
-                       {new Date(event.dateTime).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' })}
-                    </p>
-                    <p className="text-slate-400 font-bold text-[10px] flex items-center gap-2.5 uppercase tracking-wider">
-                       <MapPin className="w-4 h-4 text-primary" />
-                       <span title={event.venue || event.location || "Digital Arena, NYC"} className="line-clamp-1">{event.venue || event.location || "Digital Arena, NYC"}</span>
-                    </p>
-                  </div>
-                  <Link 
-                    href={`/events/${event._id}/register`}
-                    className="bg-slate-900 hover:bg-primary text-white px-7 py-3.5 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all shadow-xl hover:shadow-primary/30"
+
+        {/* Filter Controls Bar */}
+        <div className="bg-white border border-slate-200/90 rounded-2xl sm:rounded-3xl p-4 sm:p-5 mb-10 shadow-xs space-y-4">
+          
+          {/* Row 1: Primary Timeline Filter Tabs (All / Upcoming / Ongoing / Past) & Search */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            
+            {/* Timeline Filter Pills */}
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 p-1.5 bg-slate-100/90 rounded-2xl">
+              {[
+                { id: 'all', label: 'All Events', count: statusCounts.all, icon: Sparkles },
+                { id: 'ongoing', label: 'Ongoing', count: statusCounts.ongoing, icon: Radio, isLive: true },
+                { id: 'upcoming', label: 'Upcoming', count: statusCounts.upcoming, icon: Calendar },
+                { id: 'past', label: 'Past', count: statusCounts.past, icon: History },
+              ].map((tab) => {
+                const isActive = statusFilter === tab.id;
+                const Icon = tab.icon;
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => setStatusFilter(tab.id as any)}
+                    className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer select-none ${
+                      isActive
+                        ? 'bg-primary text-white shadow-md shadow-primary/25'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                    }`}
                   >
-                    Get Pass
-                  </Link>
-                </div>
-              </div>
+                    {tab.isLive && (
+                      <span className="relative flex h-2 w-2">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                        <span className={`relative inline-flex rounded-full h-2 w-2 ${isActive ? 'bg-emerald-300' : 'bg-emerald-500'}`}></span>
+                      </span>
+                    )}
+                    {!tab.isLive && <Icon className="w-3.5 h-3.5 shrink-0" />}
+                    <span>{tab.label}</span>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                      isActive ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
+                    }`}>
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
-          )) : !loading ? (
-            <div className="col-span-full py-20 text-center bg-white border border-dashed border-slate-200 rounded-[3rem]">
-               <p className="text-slate-400 font-black uppercase tracking-widest text-sm">No events live right now. Check back soon!</p>
+
+            {/* Real-Time Search Bar */}
+            <div className="relative w-full lg:w-80">
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+              <input 
+                type="text"
+                value={eventSearch}
+                onChange={(e) => setEventSearch(e.target.value)}
+                placeholder="Search by title, venue, city..."
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-8 py-2.5 text-xs sm:text-sm font-semibold text-foreground placeholder-slate-400 focus:outline-none focus:bg-white focus:border-primary/50 transition-all"
+              />
+              {eventSearch && (
+                <button 
+                  onClick={() => setEventSearch('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
-          ) : (
+
+          </div>
+
+        </div>
+
+        {/* Events Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8">
+          {loading ? (
             <div className="col-span-full py-20 text-center">
-               <div className="w-14 h-14 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto"></div>
+              <div className="w-14 h-14 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto"></div>
+            </div>
+          ) : filteredEvents.length > 0 ? (
+            filteredEvents.slice(0, 3).map((event) => {
+              const status = getEventStatus(event);
+              return (
+                <div key={event._id} className="bg-white border border-slate-200/80 rounded-3xl overflow-hidden group hover:shadow-2xl hover:shadow-primary/10 transition-all duration-500 flex flex-col hover:-translate-y-1.5 shadow-sm">
+                  <div className="aspect-[16/10] w-full bg-slate-100 relative overflow-hidden">
+                     <img 
+                       src={event.bannerUrl || '/concert.png'} 
+                       alt={event.title}
+                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
+                     />
+                     <div className="absolute inset-0 bg-gradient-to-t from-slate-900/70 via-slate-900/20 to-transparent z-10" />
+                     
+                     {/* Top Floating Status & Category Badges */}
+                     <div className="absolute top-3.5 left-3.5 z-20 flex items-center gap-1.5 flex-wrap">
+                       {/* Timeline Status Badge */}
+                       {status === 'ongoing' && (
+                         <span className="bg-emerald-600/95 backdrop-blur-md text-white text-[10px] font-black px-3 py-1.5 rounded-xl uppercase tracking-wider flex items-center gap-1.5 shadow-md">
+                           <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
+                           <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                           LIVE NOW
+                         </span>
+                       )}
+                       {status === 'upcoming' && (
+                         <span className="bg-primary/95 backdrop-blur-md text-white text-[10px] font-black px-3 py-1.5 rounded-xl uppercase tracking-wider flex items-center gap-1.5 shadow-md">
+                           <Calendar className="w-3 h-3 text-cyan-300" />
+                           UPCOMING
+                         </span>
+                       )}
+                       {status === 'past' && (
+                         <span className="bg-slate-800/95 backdrop-blur-md text-slate-200 text-[10px] font-black px-3 py-1.5 rounded-xl uppercase tracking-wider shadow-md">
+                           PAST EVENT
+                         </span>
+                       )}
+
+                       {/* Category Badge */}
+                       <span className="bg-slate-900/80 backdrop-blur-md text-white text-[10px] font-bold px-2.5 py-1.5 rounded-xl uppercase tracking-wider border border-white/10 shadow-md">
+                         {event.category || event.ticketsBreakdown?.[0]?.category || event.tickets?.[0]?.category || 'Official Event'}
+                       </span>
+                     </div>
+
+                     {/* Price Badge */}
+                     <div className="absolute top-3.5 right-3.5 z-20">
+                       <span className={`backdrop-blur-md text-[11px] font-black px-3 py-1.5 rounded-xl shadow-md border ${
+                         event.isFree 
+                           ? 'bg-emerald-500/90 text-white border-emerald-400/30' 
+                           : 'bg-white/95 text-slate-900 border-white/20'
+                       }`}>
+                         {event.isFree ? 'FREE' : `₹${event.price || event.ticketsBreakdown?.[0]?.price || event.tickets?.[0]?.price || 0}`}
+                       </span>
+                     </div>
+                  </div>
+
+                  <div className="p-6 sm:p-7 flex-1 flex flex-col justify-between">
+                    <div>
+                      <h3 title={event.title} className="text-lg sm:text-xl font-black mb-2 text-foreground group-hover:text-primary transition-colors line-clamp-2 tracking-tight leading-snug min-h-[3.25rem]">
+                        {event.title}
+                      </h3>
+                      <p title={event.description} className="text-foreground/60 text-xs sm:text-sm mb-6 line-clamp-2 font-medium leading-relaxed min-h-[2.5rem]">
+                        {event.description || "Join us for this scheduled event. Secure your access pass today."}
+                      </p>
+                    </div>
+
+                    <div className="pt-5 border-t border-slate-100 mt-auto flex items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <p className="text-foreground font-black text-xs flex items-center gap-2">
+                           <Calendar className="w-3.5 h-3.5 text-primary shrink-0" />
+                           <span className="truncate">{new Date(event.dateTime).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' })}</span>
+                        </p>
+                        <p className="text-slate-400 font-bold text-[11px] flex items-center gap-2 uppercase tracking-wide">
+                           <MapPin className="w-3.5 h-3.5 text-primary shrink-0" />
+                           <span title={event.venue || event.location || "Venue TBD"} className="truncate">{event.venue || event.location || "Venue TBD"}</span>
+                        </p>
+                      </div>
+
+                      {status === 'past' ? (
+                        <span className="shrink-0 whitespace-nowrap bg-slate-100 text-slate-400 px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider border border-slate-200 select-none">
+                          Ended
+                        </span>
+                      ) : (
+                        <Link 
+                          href={`/events/${event._id}/register`}
+                          className={`shrink-0 whitespace-nowrap text-white px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all active:scale-95 cursor-pointer flex items-center gap-1.5 shadow-md ${
+                            status === 'ongoing'
+                              ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/25 animate-pulse'
+                              : 'bg-primary hover:bg-primary-hover shadow-primary/20 hover:shadow-primary/30'
+                          }`}
+                        >
+                          <span>{status === 'ongoing' ? 'Join Live' : 'Get Pass'}</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </Link>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          ) : (
+            <div className="col-span-full py-16 px-6 text-center bg-white border border-dashed border-slate-200 rounded-[2.5rem] space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mx-auto">
+                <Filter className="w-6 h-6" />
+              </div>
+              <h4 className="text-lg font-black text-slate-800">No events found for this filter</h4>
+              <p className="text-sm text-slate-500 max-w-md mx-auto">
+                There are currently no events matching your selected criteria. Try switching tabs or resetting the filters.
+              </p>
+              <button
+                onClick={() => {
+                  setStatusFilter('all');
+                  setEventSearch('');
+                }}
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-primary text-white rounded-xl font-bold text-xs uppercase tracking-wider shadow-md hover:bg-primary-hover transition-all cursor-pointer"
+              >
+                Reset All Filters
+              </button>
             </div>
           )}
         </div>
+
+        {/* View All on Explore Events Page CTA */}
+        {filteredEvents.length > 3 && (
+          <div className="mt-12 text-center">
+            <Link 
+              href="/events" 
+              className="inline-flex items-center gap-2.5 px-8 py-4 bg-primary text-white hover:bg-primary-hover font-black rounded-2xl shadow-lg shadow-primary/20 hover:shadow-primary/30 transition-all text-xs sm:text-sm uppercase tracking-wider group cursor-pointer"
+            >
+              <span>Explore All {events.length} Events</span>
+              <ArrowRight className="w-4 h-4 group-hover:translate-x-1.5 transition-transform" />
+            </Link>
+          </div>
+        )}
       </section>
 
-      {/* How It Works Section */}
-      <section className="bg-slate-50/50 py-32 border-y border-black/5">
-        <div className="max-w-7xl mx-auto px-6">
-          <div className="text-center max-w-3xl mx-auto mb-24">
-            <h2 className="text-4xl md:text-6xl font-black text-foreground mb-6 tracking-tight">The <span className="text-primary">Easiest</span> Way to Attend</h2>
-            <p className="text-foreground/60 text-lg font-medium">Getting into your favorite event has never been smoother. One-click registration, instant digital passes.</p>
-          </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-12 relative">
-            <div className="hidden lg:block absolute top-1/2 left-[20%] right-[20%] h-px bg-dashed border-t-2 border-primary/10 -translate-y-1/2 z-0" />
-            
-            {[
-              { title: "Select Event", desc: "Choose from our curated list of exclusive events and summits.", icon: Globe },
-              { title: "Get Digital Pass", desc: "Secure your entry with a single click. Your pass is encrypted for safety.", icon: Shield },
-              { title: "Arrive & Scan", desc: "Show your pass at the gate for lightning-fast verification.", icon: Zap }
-            ].map((step, i) => (
-              <div key={i} className="relative z-10 bg-white p-10 rounded-[3rem] border border-black/5 hover:border-primary/20 transition-all hover:shadow-2xl hover:shadow-primary/5 group text-center">
-                <div className="w-20 h-20 bg-primary/5 rounded-[2rem] flex items-center justify-center text-primary mx-auto mb-8 group-hover:bg-primary group-hover:text-white transition-all duration-500 group-hover:rotate-6">
-                  <step.icon className="w-8 h-8" />
-                </div>
-                <h3 className="text-2xl font-black mb-4 text-foreground">{step.title}</h3>
-                <p className="text-foreground/60 font-medium leading-relaxed">{step.desc}</p>
-                <div className="mt-8 flex items-center justify-center gap-2">
-                  {[1, 2, 3].map(dot => (
-                    <div key={dot} className={`h-1.5 rounded-full bg-primary/20 ${dot === i + 1 ? 'w-6 bg-primary' : 'w-1.5'}`} />
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
 
       {/* Our Mission Section */}
-      <section className="py-32 bg-white relative overflow-hidden">
-        <div className="max-w-7xl mx-auto px-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-20 items-center">
+      <section className="py-20 sm:py-32 bg-white relative overflow-hidden">
+        <div className="w-full max-w-[1720px] mx-auto px-6 sm:px-10 lg:px-14 xl:px-18">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 sm:gap-20 items-center">
             <div className="relative">
-              <div className="aspect-square bg-slate-100 rounded-[4rem] overflow-hidden rotate-3 hover:rotate-0 transition-transform duration-700 shadow-2xl">
+              <div className="aspect-square bg-slate-100 rounded-3xl sm:rounded-[4rem] overflow-hidden sm:rotate-3 hover:rotate-0 transition-transform duration-700 shadow-2xl">
                 <img 
                   src="https://images.unsplash.com/photo-1511795409834-ef04bbd61622?q=80&w=2069&auto=format&fit=crop" 
                   alt="Our Mission" 
                   className="w-full h-full object-cover"
                 />
               </div>
-              <div className="absolute -bottom-10 -right-10 bg-primary p-10 rounded-[3rem] text-white shadow-2xl -rotate-6">
-                <h4 className="text-4xl font-black mb-1">500+</h4>
-                <p className="text-[10px] font-black uppercase tracking-widest opacity-80">Global Partners</p>
+              <div className="absolute -bottom-4 -right-2 sm:-bottom-8 sm:-right-8 bg-primary p-5 sm:p-8 md:p-10 rounded-2xl sm:rounded-[3rem] text-white shadow-2xl sm:-rotate-6">
+                <h4 className="text-2xl sm:text-4xl font-black mb-1">{globalStats.totalEvents > 0 ? `${globalStats.totalEvents}+` : '100%'}</h4>
+                <p className="text-[9px] sm:text-[10px] font-black uppercase tracking-widest opacity-80">{globalStats.totalEvents > 0 ? 'Live Events' : 'Verified Security'}</p>
               </div>
             </div>
-            <div className="space-y-8">
+            <div className="space-y-6 sm:space-y-8">
               <div className="inline-flex items-center gap-2 px-4 py-2 bg-accent/10 text-accent rounded-full border border-accent/20">
                 <Globe className="w-4 h-4" />
                 <span className="text-[10px] font-black uppercase tracking-widest">Our Global Mission</span>
               </div>
-              <h2 className="text-4xl md:text-6xl font-black text-foreground tracking-tight leading-[1.1]">
+              <h2 className="text-3xl sm:text-5xl md:text-6xl font-black text-foreground tracking-tight leading-[1.1]">
                 Democratizing <span className="text-primary">Event</span> Infrastructure
               </h2>
-              <p className="text-foreground/60 text-lg font-medium leading-relaxed">
+              <p className="text-foreground/60 text-base sm:text-lg font-medium leading-relaxed">
                 We believe that every event, regardless of size, deserves world-class security and a premium attendee experience. Our mission is to provide organizers with the tools they need to connect people in the real world, safely and seamlessly.
               </p>
-              <div className="grid grid-cols-2 gap-8 pt-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 sm:gap-8 pt-4">
                 <div>
-                   <h4 className="text-xl font-black text-foreground mb-2">Zero Latency</h4>
+                   <h4 className="text-lg sm:text-xl font-black text-foreground mb-2">Zero Latency</h4>
                    <p className="text-xs text-foreground/60 font-bold leading-relaxed">Real-time sync across thousands of devices simultaneously.</p>
                 </div>
                 <div>
-                   <h4 className="text-xl font-black text-foreground mb-2">Military Grade</h4>
+                   <h4 className="text-lg sm:text-xl font-black text-foreground mb-2">Military Grade</h4>
                    <p className="text-xs text-foreground/60 font-bold leading-relaxed">JWT-signed tickets that are impossible to counterfeit.</p>
                 </div>
               </div>
@@ -291,105 +499,48 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Testimonials Section */}
-      <section className="py-32 bg-slate-900 relative overflow-hidden">
-        <div className="max-w-7xl mx-auto px-6">
-          <div className="text-center max-w-3xl mx-auto mb-24">
-            <h2 className="text-4xl md:text-6xl font-black text-white mb-6 tracking-tight">Trusted by <span className="text-primary">Innovators</span></h2>
-            <p className="text-white/40 text-lg font-medium">Don't just take our word for it. Hear from the organizers who use EventPass to power their global summits.</p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-            {[
-              { 
-                name: "Sarah Jenkins", 
-                role: "Lead Organizer, TechConnect", 
-                quote: "The real-time gate scanner is a game changer. We handled 5,000 attendees with zero lines at the entrance. Absolutely flawless.",
-                img: "https://i.pravatar.cc/150?u=sarah"
-              },
-              { 
-                name: "Marcus Thorne", 
-                role: "Director, Global Beats", 
-                quote: "The branding flexibility allowed us to keep our festival's unique aesthetic while using a rock-solid ticketing backend.",
-                img: "https://i.pravatar.cc/150?u=marcus"
-              },
-              { 
-                name: "Elena Rodriguez", 
-                role: "Founder, ArtPulse NYC", 
-                quote: "The dashboard gives us analytics we actually use. We saw our peak entrance times and optimized our staff accordingly.",
-                img: "https://i.pravatar.cc/150?u=elena"
-              }
-            ].map((review, i) => (
-              <div key={i} className="bg-white/5 border border-white/10 p-10 rounded-[3rem] hover:bg-white/10 transition-all duration-500 group">
-                <div className="flex gap-1 mb-8">
-                  {[1,2,3,4,5].map(star => <CheckCircle2 key={star} className="w-4 h-4 text-primary fill-primary/20" />)}
-                </div>
-                <p className="text-white/80 text-lg font-medium leading-relaxed mb-10 italic">"{review.quote}"</p>
-                <div className="flex items-center gap-4">
-                  <div className="w-12 h-12 rounded-full overflow-hidden border-2 border-primary/20">
-                    <img src={review.img} alt={review.name} className="w-full h-full object-cover grayscale group-hover:grayscale-0 transition-all" />
-                  </div>
-                  <div>
-                    <h4 className="text-white font-black">{review.name}</h4>
-                    <p className="text-[10px] font-black text-primary uppercase tracking-widest">{review.role}</p>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
       {/* Host / Organizer CTA Section */}
-      <section className="bg-white py-32 relative overflow-hidden">
-        <div className="max-w-7xl mx-auto px-6 relative z-10">
-          <div className="bg-slate-900 border border-white/10 rounded-[4rem] p-12 md:p-20 flex flex-col lg:flex-row items-center gap-16 shadow-2xl relative overflow-hidden">
+      <section className="bg-white py-20 sm:py-32 relative overflow-hidden">
+        <div className="w-full max-w-[1720px] mx-auto px-6 sm:px-10 lg:px-14 xl:px-18 relative z-10">
+          <div className="bg-slate-900 border border-white/10 rounded-3xl sm:rounded-[4rem] p-6 sm:p-12 md:p-20 flex flex-col lg:flex-row items-center gap-10 sm:gap-16 shadow-2xl relative overflow-hidden">
             <div className="absolute top-0 right-0 w-1/3 h-full bg-primary/10 blur-[120px] rounded-full -translate-y-1/2 translate-x-1/2" />
             
-            <div className="flex-1 space-y-8 text-center lg:text-left relative z-10">
-              <div className="inline-flex items-center gap-2 px-4 py-2 bg-primary/20 text-primary rounded-full border border-primary/20">
-                <div className="w-2 h-2 bg-primary rounded-full animate-pulse" />
+            <div className="flex-1 space-y-6 sm:space-y-8 text-center lg:text-left relative z-10">
+              <div className="inline-flex items-center gap-2 px-4 py-2 bg-accent/15 text-accent rounded-full border border-accent/30">
+                <div className="w-2 h-2 bg-accent rounded-full animate-pulse" />
                 <span className="text-[10px] font-black uppercase tracking-widest">Organizer Portal</span>
               </div>
-              <h2 className="text-4xl md:text-6xl font-black text-white tracking-tight leading-[1.1]">
-                Want to <span className="text-primary">Host</span> Your Own Event?
+              <h2 className="text-3xl sm:text-5xl md:text-6xl font-black text-white tracking-tight leading-[1.1]">
+                Want to <span className="text-accent">Host</span> Your Own Event?
               </h2>
-              <p className="text-white/60 text-lg font-medium leading-relaxed max-w-2xl mx-auto lg:mx-0">
-                Join thousands of organizers who use EventPass to power their registrations, ticketing, and gate security. Create your account today and launch your first event in minutes.
+              <p className="text-slate-200 text-sm sm:text-lg font-medium leading-relaxed max-w-2xl mx-auto lg:mx-0">
+                Power your registrations, ticketing, and gate security with Eventora. Create your account today and launch your event in minutes.
               </p>
-              <div className="flex flex-wrap items-center justify-center lg:justify-start gap-6 pt-4">
+              <div className="flex flex-wrap items-center justify-center lg:justify-start gap-4 sm:gap-6 pt-2">
                 <Link 
                   href="/login?role=ORGANIZER" 
-                  className="bg-primary hover:bg-primary-hover text-white px-10 py-5 rounded-[2rem] font-black text-sm transition-all shadow-xl shadow-primary/20 hover:scale-105 active:scale-95 cursor-pointer flex items-center gap-3"
+                  className="w-full sm:w-auto justify-center bg-primary hover:bg-primary-hover text-white px-8 sm:px-10 py-4 sm:py-5 rounded-2xl sm:rounded-[2rem] font-black text-sm transition-all shadow-xl shadow-primary/20 hover:scale-105 active:scale-95 cursor-pointer flex items-center gap-3"
                 >
                   Create Organizer Account <ArrowRight className="w-4 h-4" />
                 </Link>
-                <div className="flex -space-x-3 items-center">
-                   {[1,2,3,4].map(i => (
-                     <div key={i} className="w-10 h-10 rounded-full border-2 border-slate-900 bg-slate-800 flex items-center justify-center overflow-hidden">
-                        <img src={`https://i.pravatar.cc/100?img=${i+10}`} alt="User" className="w-full h-full object-cover grayscale" />
-                     </div>
-                   ))}
-                   <span className="pl-6 text-white/40 text-[10px] font-black uppercase tracking-widest">Trusted by 500+ Hosts</span>
-                </div>
               </div>
             </div>
             <div className="lg:w-1/3 w-full relative z-10">
-               <div className="bg-white/5 backdrop-blur-md border border-white/10 rounded-[3rem] p-10 space-y-6 relative group overflow-hidden">
+               <div className="bg-white/5 backdrop-blur-md border border-white/10 rounded-2xl sm:rounded-[3rem] p-6 sm:p-10 space-y-6 relative group overflow-hidden">
                   <div className="absolute top-0 right-0 p-8 opacity-10 group-hover:opacity-20 transition-opacity">
                      <Play className="w-20 h-20 text-white fill-white" />
                   </div>
                   <div className="space-y-1">
-                     <p className="text-[10px] font-black text-primary uppercase tracking-widest">Step 01</p>
-                     <h4 className="text-xl font-black text-white">Create Account</h4>
+                     <p className="text-[10px] font-black text-accent uppercase tracking-widest">Step 01</p>
+                     <h4 className="text-lg sm:text-xl font-black text-white">Create Account</h4>
                   </div>
                   <div className="space-y-1">
-                     <p className="text-[10px] font-black text-primary uppercase tracking-widest">Step 02</p>
-                     <h4 className="text-xl font-black text-white">Set Up Event</h4>
+                     <p className="text-[10px] font-black text-accent uppercase tracking-widest">Step 02</p>
+                     <h4 className="text-lg sm:text-xl font-black text-white">Set Up Event</h4>
                   </div>
                   <div className="space-y-1">
-                     <p className="text-[10px] font-black text-primary uppercase tracking-widest">Step 03</p>
-                     <h4 className="text-xl font-black text-white">Go Live & Sell</h4>
+                     <p className="text-[10px] font-black text-accent uppercase tracking-widest">Step 03</p>
+                     <h4 className="text-lg sm:text-xl font-black text-white">Go Live & Sell</h4>
                   </div>
                   <div className="pt-4">
                      <div className="h-1.5 w-full bg-white/5 rounded-full overflow-hidden">
@@ -397,7 +548,7 @@ export default function Home() {
                           initial={{ width: 0 }}
                           whileInView={{ width: '100%' }}
                           transition={{ duration: 2, repeat: Infinity }}
-                          className="h-full bg-primary"
+                          className="h-full bg-accent"
                         />
                      </div>
                   </div>
@@ -408,23 +559,24 @@ export default function Home() {
       </section>
 
       {/* FAQ Section */}
-      <section className="py-32 max-w-4xl mx-auto px-6">
-        <div className="text-center mb-20">
-          <h2 className="text-4xl md:text-5xl font-black text-foreground mb-6 tracking-tight flex items-center justify-center gap-4">
-            <HelpCircle className="w-10 h-10 text-primary" /> Frequently Asked <span className="text-primary">Questions</span>
+      <section className="py-20 sm:py-32 max-w-4xl mx-auto px-4 sm:px-6">
+        <div className="text-center mb-12 sm:mb-20">
+          <h2 className="text-3xl sm:text-5xl font-black text-foreground mb-4 sm:mb-6 tracking-tight flex items-center justify-center gap-3 sm:gap-4 flex-wrap">
+            <HelpCircle className="w-8 h-8 sm:w-10 sm:h-10 text-primary shrink-0" /> 
+            <span>Frequently Asked <span className="text-primary">Questions</span></span>
           </h2>
-          <p className="text-foreground/60 text-lg font-medium">Everything you need to know about the platform.</p>
+          <p className="text-foreground/60 text-sm sm:text-lg font-medium">Everything you need to know about the platform.</p>
         </div>
 
         <div className="space-y-4">
           {FAQS.map((faq, i) => (
-            <div key={i} className="bg-white border border-black/5 rounded-[2rem] overflow-hidden transition-all hover:border-primary/20">
+            <div key={i} className="bg-white border border-black/5 rounded-2xl sm:rounded-[2rem] overflow-hidden transition-all hover:border-primary/20">
               <button 
                 onClick={() => setOpenFaq(openFaq === i ? null : i)}
-                className="w-full p-8 text-left flex items-center justify-between group cursor-pointer"
+                className="w-full p-5 sm:p-8 text-left flex items-center justify-between gap-4 group cursor-pointer"
               >
-                <span className="text-lg font-black text-foreground group-hover:text-primary transition-colors">{faq.question}</span>
-                <ChevronDown className={`w-5 h-5 text-slate-400 transition-transform duration-300 ${openFaq === i ? 'rotate-180 text-primary' : ''}`} />
+                <span className="text-base sm:text-lg font-black text-foreground group-hover:text-primary transition-colors">{faq.question}</span>
+                <ChevronDown className={`w-5 h-5 text-slate-400 shrink-0 transition-transform duration-300 ${openFaq === i ? 'rotate-180 text-primary' : ''}`} />
               </button>
               <AnimatePresence>
                 {openFaq === i && (
@@ -434,7 +586,7 @@ export default function Home() {
                     exit={{ height: 0, opacity: 0 }}
                     transition={{ duration: 0.3 }}
                   >
-                    <div className="px-8 pb-8 text-foreground/60 font-medium leading-relaxed">
+                    <div className="px-5 sm:px-8 pb-6 sm:pb-8 text-foreground/60 text-sm sm:text-base font-medium leading-relaxed">
                       {faq.answer}
                     </div>
                   </motion.div>
@@ -446,29 +598,29 @@ export default function Home() {
       </section>
 
       {/* Solutions / Why Choose Us */}
-      <section id="solutions" className="max-w-7xl mx-auto px-6 pb-32 scroll-mt-24">
-        <div className="text-center max-w-3xl mx-auto mb-24">
-          <h2 className="text-4xl md:text-6xl font-black text-foreground mb-6 tracking-tight">Designed for <span className="text-primary">Success</span></h2>
-          <p className="text-foreground/60 text-lg font-medium">Whether it's a local meetup or a global summit, EventPass provides the premium infrastructure you need.</p>
+      <section id="solutions" className="w-full max-w-[1720px] mx-auto px-6 sm:px-10 lg:px-14 xl:px-18 pb-20 sm:pb-32 scroll-mt-24">
+        <div className="text-center max-w-3xl mx-auto mb-16 sm:mb-24">
+          <h2 className="text-3xl sm:text-5xl md:text-6xl font-black text-foreground mb-4 sm:mb-6 tracking-tight">Designed for <span className="text-primary">Success</span></h2>
+          <p className="text-foreground/60 text-sm sm:text-lg font-medium">Whether it's a local meetup or a global summit, Eventora provides the premium infrastructure you need.</p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-16 items-center">
-          <div className="space-y-12">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-10 sm:gap-16 items-center">
+          <div className="space-y-8 sm:space-y-12">
              {globalStats.features?.map((item: any, i: number) => (
-               <div key={i} className="flex gap-8 group">
-                 <div className="flex-shrink-0 w-16 h-16 bg-primary/5 border border-primary/10 rounded-[1.5rem] flex items-center justify-center font-black text-primary text-xl transition-all group-hover:bg-primary group-hover:text-white group-hover:rotate-6">0{i+1}</div>
+               <div key={i} className="flex gap-4 sm:gap-8 group">
+                 <div className="flex-shrink-0 w-12 h-12 sm:w-16 sm:h-16 bg-primary/5 border border-primary/10 rounded-2xl sm:rounded-[1.5rem] flex items-center justify-center font-black text-primary text-base sm:text-xl transition-all group-hover:bg-primary group-hover:text-white group-hover:rotate-6">0{i+1}</div>
                  <div>
-                    <h3 className="text-2xl font-black mb-3 text-foreground">{item.title}</h3>
-                    <p className="text-foreground/60 font-medium leading-relaxed">{item.desc}</p>
+                    <h3 className="text-lg sm:text-2xl font-black mb-2 sm:mb-3 text-foreground">{item.title}</h3>
+                    <p className="text-foreground/60 text-xs sm:text-base font-medium leading-relaxed">{item.desc}</p>
                  </div>
                </div>
              ))}
           </div>
-          <div className="bg-white border border-black/5 p-8 md:p-10 rounded-[3rem] relative shadow-2xl shadow-black/5 flex flex-col justify-between">
+          <div className="bg-white border border-black/5 p-6 sm:p-8 md:p-10 rounded-2xl sm:rounded-[3rem] relative shadow-2xl shadow-black/5 flex flex-col justify-between">
              <div>
                <div className="mb-6">
                  <span className="text-[10px] font-black text-primary uppercase tracking-[0.2em] block mb-1">24/7 Support</span>
-                 <h3 className="text-3xl font-black text-foreground">Get in <span className="text-primary">Touch</span></h3>
+                 <h3 className="text-2xl sm:text-3xl font-black text-foreground">Get in <span className="text-primary">Touch</span></h3>
                  <p className="text-xs text-foreground/60 font-medium mt-1">Have questions about hosting your event or platform access? Drop us a note below.</p>
                </div>
 
@@ -487,7 +639,7 @@ export default function Home() {
                        placeholder="Jane Doe" 
                        value={contactForm.name}
                        onChange={e => setContactForm({ ...contactForm, name: e.target.value })}
-                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-xs font-medium focus:outline-none focus:border-primary transition-colors text-foreground"
+                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-base sm:text-xs font-medium focus:outline-none focus:border-primary transition-colors text-foreground"
                      />
                    </div>
 
@@ -497,10 +649,10 @@ export default function Home() {
                        <input 
                          type="email" 
                          required
-                         placeholder="jane@company.com" 
+                         placeholder="abc@gmail.com" 
                          value={contactForm.email}
                          onChange={e => setContactForm({ ...contactForm, email: e.target.value })}
-                         className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-xs font-medium focus:outline-none focus:border-primary transition-colors text-foreground"
+                         className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-base sm:text-xs font-medium focus:outline-none focus:border-primary transition-colors text-foreground"
                        />
                      </div>
                      <div>
@@ -510,7 +662,7 @@ export default function Home() {
                          placeholder="+1 (555) 000-0000" 
                          value={contactForm.mobile}
                          onChange={e => setContactForm({ ...contactForm, mobile: e.target.value })}
-                         className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-xs font-medium focus:outline-none focus:border-primary transition-colors text-foreground"
+                         className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-base sm:text-xs font-medium focus:outline-none focus:border-primary transition-colors text-foreground"
                        />
                      </div>
                    </div>
@@ -523,7 +675,7 @@ export default function Home() {
                        placeholder="Tell us about your event needs or questions..." 
                        value={contactForm.message}
                        onChange={e => setContactForm({ ...contactForm, message: e.target.value })}
-                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-xs font-medium focus:outline-none focus:border-primary transition-colors resize-none text-foreground"
+                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-base sm:text-xs font-medium focus:outline-none focus:border-primary transition-colors resize-none text-foreground"
                      />
                    </div>
 
@@ -553,11 +705,9 @@ export default function Home() {
                <span>Secured Connection</span>
                <span className="text-primary tracking-widest uppercase font-black">Online Relay</span>
              </div>
-          </div>
+           </div>
         </div>
       </section>
-
-      <Footer />
     </div>
   );
 }

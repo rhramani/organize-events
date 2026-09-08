@@ -1,6 +1,7 @@
 "use client";
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
 import { 
   LogOut, 
@@ -8,8 +9,7 @@ import {
   User as UserIcon, 
   Menu, 
   X, 
-  ChevronRight,
-  Ticket
+  ChevronRight
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import axios from 'axios';
@@ -46,7 +46,7 @@ const Navbar = () => {
 
     // Protect private routes: Redirect to login page if token is missing
     const isProtectedRoute = pathname.startsWith('/dashboard') || 
-                             pathname.startsWith('/organizer') || 
+                             (pathname.startsWith('/organizer') && pathname !== '/organizer/register' && pathname !== '/organizer/login') || 
                              pathname.startsWith('/gate');
 
     if (isProtectedRoute && !storedToken) {
@@ -73,7 +73,7 @@ const Navbar = () => {
 
   const getDashboardLink = () => {
     if (!user) return '/';
-    if (user.role === 'SUPER_ADMIN') return '/dashboard';
+    if (user.role === 'ADMIN') return '/dashboard';
     if (user.role === 'ORGANIZER') return '/organizer/dashboard';
     if (user.role === 'STAFF') return '/gate';
     return '/';
@@ -81,33 +81,47 @@ const Navbar = () => {
 
   const navLinks = [
     { name: 'Events', href: '/#events' },
-    { name: 'Host Event', href: '/login?role=ORGANIZER' },
     { name: 'Find Pass', href: '/find-my-pass' },
+    { name: 'Resources', href: '/resources' },
+    { name: 'Partners', href: '/partners' },
+    { name: 'About', href: '/about' },
     { name: 'Contact Us', href: '/#solutions' },
   ];
 
+  const isPortalRoute = pathname.startsWith('/dashboard') || 
+                        (pathname.startsWith('/organizer') && pathname !== '/organizer/register' && pathname !== '/organizer/login') || 
+                        pathname.startsWith('/gate');
+
+  if (isPortalRoute) {
+    return null;
+  }
+
   return (
     <>
-      <nav className="global-navbar fixed top-0 left-0 right-0 z-[1000] bg-white/70 backdrop-blur-2xl border-b border-slate-200/50">
-        <div className="max-w-7xl mx-auto px-6 h-20 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2 group">
-            <div className="w-10 h-10 bg-primary rounded-xl flex items-center justify-center shadow-lg shadow-primary/20 group-hover:rotate-6 transition-transform">
-              <Ticket className="text-white w-6 h-6" />
-            </div>
-            <span className="text-xl font-black tracking-tighter text-foreground">EVENT<span className="text-primary">PASS</span></span>
+      <nav className="global-navbar fixed top-0 left-0 right-0 z-[1000] bg-white border-b border-slate-200/80 shadow-xs">
+        <div className="w-full max-w-[1720px] mx-auto px-6 sm:px-10 lg:px-14 xl:px-18 h-20 sm:h-24 flex items-center justify-between">
+          <Link href="/" className="flex items-center group py-1">
+            <Image
+              src="/headerlogo.png"
+              alt="Eventora Logo"
+              width={240}
+              height={88}
+              className="h-16 sm:h-20 md:h-22 w-auto object-contain transition-transform duration-300 group-hover:scale-105"
+              priority
+            />
           </Link>
 
-          <div className="hidden md:flex items-center gap-8">
+          <div className="hidden md:flex items-center gap-6 lg:gap-8">
             {navLinks.map((link) => {
               const isActive = pathname === link.href || (link.href !== '/' && !link.href.includes('#') && pathname.startsWith(link.href));
               return (
                 <Link 
                   key={link.name} 
                   href={link.href} 
-                  className={`text-sm transition-all relative py-1.5 outline-none focus:outline-none select-none ${
+                  className={`text-[15px] transition-all relative py-1.5 outline-none focus:outline-none select-none ${
                     isActive 
                       ? 'text-primary font-black' 
-                      : 'text-slate-500 hover:text-primary font-medium'
+                      : 'text-slate-600 hover:text-primary font-bold'
                   }`}
                 >
                   {link.name}
@@ -137,22 +151,23 @@ const Navbar = () => {
                   className="p-2 hover:bg-red-50 text-slate-400 hover:text-red-500 rounded-xl transition-all cursor-pointer"
                   title="Logout"
                 >
-                  <LogOut className="w-5 h-5" />
+                  <LogOut className="w-4 h-4" />
                 </button>
               </>
             ) : (
               <Link 
                 href="/login"
-                className="bg-primary hover:bg-primary-hover text-white px-6 py-2.5 rounded-xl text-sm font-bold transition-all shadow-lg shadow-primary/20"
+                className="bg-primary hover:bg-primary-hover text-white px-5 py-2.5 rounded-xl text-sm font-bold transition-all shadow-lg shadow-primary/20"
               >
-                Sign In
+                Host an Event
               </Link>
             )}
           </div>
 
           <button 
-            className="md:hidden p-2 text-slate-900 hover:text-primary z-[1100] relative"
+            className="md:hidden p-2 text-slate-900 hover:text-primary z-[1100] relative cursor-pointer"
             onClick={() => setIsOpen(!isOpen)}
+            aria-label="Toggle navigation menu"
           >
             {isOpen ? <X className="w-7 h-7" /> : <Menu className="w-7 h-7" />}
           </button>
@@ -166,7 +181,7 @@ const Navbar = () => {
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: '100%' }}
             transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-            className="fixed inset-0 z-[1050] bg-white/95 backdrop-blur-2xl md:hidden flex flex-col pt-24 px-6 overflow-y-auto"
+            className="fixed inset-0 z-[1050] bg-white md:hidden flex flex-col pt-24 pb-12 px-6 overflow-y-auto"
           >
             <div className="flex-1 space-y-6">
               {navLinks.map((link) => (
@@ -203,7 +218,7 @@ const Navbar = () => {
                     </Link>
                     <button 
                       onClick={handleLogout}
-                      className="w-full py-5 rounded-2xl font-black border-2 border-red-100 text-red-500 hover:bg-red-50 transition-all uppercase tracking-widest text-sm"
+                      className="w-full py-5 rounded-2xl font-black border-2 border-red-100 text-red-500 hover:bg-red-50 transition-all uppercase tracking-widest text-sm cursor-pointer"
                     >
                       Logout
                     </button>
@@ -212,7 +227,7 @@ const Navbar = () => {
                   <Link 
                     href="/login"
                     onClick={() => setIsOpen(false)}
-                    className="flex items-center justify-center w-full bg-primary py-5 rounded-2xl font-black text-xl shadow-xl shadow-primary/20"
+                    className="flex items-center justify-center w-full bg-primary hover:bg-primary-hover text-white py-5 rounded-2xl font-black text-xl shadow-xl shadow-primary/20 transition-all"
                   >
                     SIGN IN
                   </Link>

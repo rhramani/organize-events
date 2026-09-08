@@ -10,14 +10,18 @@ import {
   Activity,
   User,
   Ticket,
+  Building,
+  AlertCircle,
   Search,
   LogOut,
   Eye,
   EyeOff,
   X,
-  Loader2
+  Loader2,
+  Menu
 } from 'lucide-react';
 import QRScanner from '@/components/ui/qr-scanner';
+import Link from 'next/link';
 import axios from 'axios';
 import toast from 'react-hot-toast';
 import { useRouter } from 'next/navigation';
@@ -26,6 +30,8 @@ import { secureGetItem, secureSetItem, secureGetToken } from '@/utils/secureStor
 const StaffDashboard = () => {
   const [mounted, setMounted] = useState(false);
   const [activeTab, setActiveTab] = useState('scanner');
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [scanResult, setScanResult] = useState<any>(null);
   const [history, setHistory] = useState<any[]>([]);
   const [currentUser, setCurrentUser] = useState<any>(null);
@@ -41,6 +47,13 @@ const StaffDashboard = () => {
     if (!token) {
       router.push('/login');
       return;
+    }
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get('tab');
+      if (tabParam && ['scanner', 'lookup', 'history'].includes(tabParam)) {
+        setActiveTab(tabParam);
+      }
     }
     fetchHistory();
 
@@ -209,27 +222,34 @@ const StaffDashboard = () => {
 
   return (
     <div className="h-screen w-full flex bg-background overflow-hidden dashboard-layout">
-      {/* Sidebar */}
-      <div className="w-64 bg-white border-r border-black/5 flex flex-col justify-between shrink-0 hidden md:flex">
-        <div>
+      {/* Sidebar (Desktop) */}
+      <div 
+        className={`bg-white border-r border-black/5 flex flex-col justify-between shrink-0 hidden md:flex transition-all duration-300 ease-in-out overflow-hidden ${
+          desktopSidebarOpen ? 'w-64' : 'w-0 border-r-0'
+        }`}
+      >
+        <div className="w-64">
           {/* Logo */}
           <div className="h-20 px-6 flex items-center border-b border-black/5">
             <div className="flex items-center gap-2 group">
               <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center shadow-lg shadow-primary/20 group-hover:rotate-6 transition-transform">
                 <Ticket className="text-white w-5 h-5" />
               </div>
-              <span className="text-lg font-black tracking-tighter text-foreground">EVENT<span className="text-primary">PASS</span></span>
+              <span className="text-lg font-black tracking-tighter text-foreground">EVENT<span className="text-primary">ORA</span></span>
             </div>
           </div>
           
           {/* Navigation */}
           <div className="p-4 space-y-2">
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-4 px-2">General</p>
             {tabs.map((tab) => (
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all w-full ${activeTab === tab.id ? 'bg-primary/5 text-primary' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-50'}`}
+                className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all w-full cursor-pointer ${
+                  activeTab === tab.id
+                    ? 'bg-primary/5 text-primary'
+                    : 'text-slate-500 hover:text-slate-900 hover:bg-slate-50'
+                }`}
               >
                 {tab.icon}
                 {tab.label}
@@ -239,10 +259,30 @@ const StaffDashboard = () => {
         </div>
 
         {/* Bottom Section */}
-        <div className="p-4 border-t border-black/5">
+        <div className="w-64 p-4 border-t border-black/5 space-y-2">
+          {currentUser && (
+            <div 
+              onClick={() => {
+                setProfileForm({ name: currentUser?.name || '', email: currentUser?.email || '', mobile: currentUser?.mobile || '', password: '' });
+                setShowEditProfile(true);
+              }}
+              className="flex items-center gap-3 px-3 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 transition-all cursor-pointer border border-black/5 group"
+              title="Click to edit profile"
+            >
+              <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary font-black text-xs flex items-center justify-center border border-primary/20 shrink-0">
+                {currentUser.name?.charAt(0) || 'U'}
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-xs font-bold text-slate-900 truncate group-hover:text-primary transition-colors">{currentUser.name}</p>
+                <p className="text-[10px] text-slate-500 font-bold truncate">
+                  {currentUser?.organizationName || (typeof currentUser?.organizerId === 'object' ? currentUser?.organizerId?.name : null) || 'Staff Validator'}
+                </p>
+              </div>
+            </div>
+          )}
           <button 
             onClick={handleLogout}
-            className="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold text-red-500 hover:bg-red-50 transition-all w-full"
+            className="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold text-red-500 hover:bg-red-50 transition-all w-full cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
             Logout
@@ -250,28 +290,157 @@ const StaffDashboard = () => {
         </div>
       </div>
 
+      {/* Mobile Drawer Sidebar */}
+      <AnimatePresence>
+        {mobileSidebarOpen && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setMobileSidebarOpen(false)}
+              className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 md:hidden"
+            />
+            <motion.div
+              initial={{ x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '-100%' }}
+              transition={{ type: 'spring', damping: 25, stiffness: 200 }}
+              className="fixed inset-y-0 left-0 w-72 max-w-[85vw] bg-white z-50 shadow-2xl flex flex-col justify-between md:hidden"
+            >
+              <div>
+                {/* Logo & Close */}
+                <div className="h-20 px-6 flex items-center justify-between border-b border-black/5">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center shadow-lg shadow-primary/20">
+                      <Ticket className="text-white w-5 h-5" />
+                    </div>
+                    <span className="text-lg font-black tracking-tighter text-foreground">
+                      EVENT<span className="text-primary">ORA</span>
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => setMobileSidebarOpen(false)}
+                    className="p-2 rounded-xl text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                {/* Navigation */}
+                <div className="p-4 space-y-2">
+                  {tabs.map((tab) => (
+                    <button
+                      key={tab.id}
+                      onClick={() => {
+                        setActiveTab(tab.id);
+                        setMobileSidebarOpen(false);
+                      }}
+                      className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all w-full cursor-pointer ${
+                        activeTab === tab.id
+                          ? 'bg-primary/5 text-primary'
+                          : 'text-slate-500 hover:text-slate-900 hover:bg-slate-50'
+                      }`}
+                    >
+                      {tab.icon}
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Bottom Section */}
+              <div className="p-4 border-t border-black/5 space-y-3">
+                {currentUser && (
+                  <div
+                    onClick={() => {
+                      setProfileForm({
+                        name: currentUser?.name || '',
+                        email: currentUser?.email || '',
+                        mobile: currentUser?.mobile || '',
+                        password: ''
+                      });
+                      setShowEditProfile(true);
+                      setMobileSidebarOpen(false);
+                    }}
+                    className="flex items-center gap-3 p-2 rounded-xl bg-slate-50 hover:bg-slate-100 transition-colors cursor-pointer"
+                  >
+                    <div className="w-9 h-9 bg-primary/10 rounded-full flex items-center justify-center text-primary font-bold text-xs border border-primary/20 capitalize shrink-0">
+                      {currentUser.name?.charAt(0) || 'U'}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold text-slate-900 truncate">{currentUser.name}</p>
+                      <p className="text-[10px] text-primary uppercase tracking-widest font-black truncate">Validator Profile</p>
+                    </div>
+                  </div>
+                )}
+                <button
+                  onClick={handleLogout}
+                  className="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold text-red-500 hover:bg-red-50 transition-all w-full cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  Logout
+                </button>
+              </div>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
+
       {/* Main Content */}
       <div className="flex-1 flex flex-col h-full overflow-hidden relative">
         
         {/* Mobile Header (Visible only on small screens) */}
-        <div className="md:hidden h-20 bg-white border-b border-black/5 px-4 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center">
-              <Ticket className="text-white w-5 h-5" />
+        <div className="md:hidden bg-white border-b border-black/5 px-4 py-3 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2.5">
+            <button 
+              onClick={() => setMobileSidebarOpen(true)}
+              className="p-2 -ml-1 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-all cursor-pointer"
+              aria-label="Open sidebar menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center shadow-md shadow-primary/20">
+                <Ticket className="text-white w-4 h-4" />
+              </div>
+              <div>
+                <span className="text-sm font-black tracking-tight text-foreground block leading-none">
+                  EVENT<span className="text-primary">ORA</span>
+                </span>
+              </div>
             </div>
           </div>
-          <button onClick={handleLogout} className="p-2 text-red-500 bg-red-50 rounded-lg">
-            <LogOut className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            {currentUser && (
+              <button
+                onClick={() => {
+                  setProfileForm({ name: currentUser?.name || '', email: currentUser?.email || '', mobile: currentUser?.mobile || '', password: '' });
+                  setShowEditProfile(true);
+                }}
+                className="w-8 h-8 bg-primary/10 rounded-full flex items-center justify-center text-primary font-bold text-xs border border-primary/20 capitalize cursor-pointer shrink-0"
+                title="Edit Profile"
+              >
+                {currentUser.name?.charAt(0) || 'U'}
+              </button>
+            )}
+            <button 
+              onClick={handleLogout} 
+              className="p-2 text-red-500 bg-red-50 hover:bg-red-100 rounded-lg transition-colors cursor-pointer" 
+              title="Logout"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Mobile Tabs */}
-        <div className="md:hidden flex gap-2 p-4 bg-white border-b border-black/5 overflow-x-auto no-scrollbar shrink-0">
+        <div className="md:hidden flex gap-2 p-3 bg-white border-b border-black/5 overflow-x-auto no-scrollbar shrink-0">
            {tabs.map((tab) => (
              <button
                key={tab.id}
                onClick={() => setActiveTab(tab.id)}
-               className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all whitespace-nowrap ${activeTab === tab.id ? 'bg-primary/5 text-primary' : 'text-slate-500 bg-slate-50'}`}
+               className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${activeTab === tab.id ? 'bg-primary/5 text-primary' : 'text-slate-500 bg-slate-50'}`}
              >
                {tab.icon}
                {tab.label}
@@ -281,10 +450,24 @@ const StaffDashboard = () => {
 
         {/* Top Navbar (Desktop) */}
         <div className="hidden md:flex h-20 bg-white border-b border-black/5 px-8 items-center justify-between shrink-0">
-          <div>
-            <h1 className="text-2xl font-black text-slate-900 tracking-tight capitalize">{activeTab}</h1>
+          <div className="flex items-center gap-4">
+            <button
+              onClick={() => setDesktopSidebarOpen(!desktopSidebarOpen)}
+              className="p-2.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-all cursor-pointer border border-black/5 shadow-xs flex items-center justify-center group"
+              title={desktopSidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
+              aria-label="Toggle sidebar"
+            >
+              <Menu className="w-5 h-5 group-hover:text-primary transition-colors" />
+            </button>
           </div>
           <div className="flex items-center gap-4">
+            {/* Organization Affiliation Badge */}
+            <div className="hidden lg:flex items-center gap-2 px-3.5 py-1.5 bg-slate-50 border border-black/5 rounded-full">
+              <Building className="w-3.5 h-3.5 text-primary" />
+              <span className="text-xs font-bold text-slate-700">
+                {currentUser?.organizationName || (typeof currentUser?.organizerId === 'object' ? currentUser?.organizerId?.name : null) || 'Eventora Organizer'}
+              </span>
+            </div>
             <div className="hidden md:flex items-center gap-2 px-4 py-2 bg-accent/10 text-accent rounded-full border border-accent/20">
                <div className="w-2 h-2 bg-accent rounded-full animate-pulse" />
                <span className="text-[10px] font-black uppercase tracking-widest">Online</span>
@@ -313,7 +496,19 @@ const StaffDashboard = () => {
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto p-4 md:p-8">
-          <div className="max-w-4xl mx-auto space-y-8">
+          <div className="w-full max-w-7xl 2xl:max-w-[1600px] mx-auto space-y-6">
+            {/* Inactive State Banner */}
+            {currentUser?.isActive === false && (
+              <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-start gap-3">
+                <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                <div>
+                  <h4 className="text-sm font-black text-rose-900">Access Suspended</h4>
+                  <p className="text-xs text-rose-800 font-medium mt-0.5">
+                    Your staff validator account or parent organizer has been set to Inactive by the platform administrator. Ticket scanning and attendee search are currently restricted.
+                  </p>
+                </div>
+              </div>
+            )}
             <AnimatePresence mode="wait">
           {activeTab === 'scanner' && (
             <motion.div
@@ -321,10 +516,10 @@ const StaffDashboard = () => {
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
-              className="space-y-8"
+              className="space-y-6 sm:space-y-8"
             >
-              <div className="bg-white border border-black/5 rounded-[3rem] p-8 md:p-12 shadow-xl shadow-black/[0.02] flex flex-col items-center">
-                <div className="w-full max-w-md min-h-[320px] bg-slate-50/50 rounded-[2.5rem] border-2 border-dashed border-slate-200 p-4 flex items-center justify-center mb-10 transition-all">
+              <div className="bg-white border border-black/5 rounded-2xl sm:rounded-[3rem] p-5 sm:p-8 md:p-12 shadow-xl shadow-black/[0.02] flex flex-col items-center">
+                <div className="w-full max-w-sm sm:max-w-md min-h-[280px] sm:min-h-[320px] bg-slate-50/50 rounded-2xl sm:rounded-[2.5rem] border-2 border-dashed border-slate-200 p-3 sm:p-4 flex items-center justify-center mb-8 sm:mb-10 transition-all">
                    <QRScanner onScanSuccess={handleScanSuccess} />
                 </div>
 
@@ -333,26 +528,26 @@ const StaffDashboard = () => {
                     <motion.div 
                       initial={{ scale: 0.9, opacity: 0 }} 
                       animate={{ scale: 1, opacity: 1 }}
-                      className={`p-8 rounded-[2rem] border-2 flex items-center gap-6 ${scanResult.success ? 'bg-emerald-50 border-emerald-100' : (scanResult.status === 'ALREADY_USED' ? 'bg-amber-50 border-amber-100' : 'bg-red-50 border-red-100')}`}
+                      className={`p-5 sm:p-8 rounded-2xl sm:rounded-[2rem] border-2 flex flex-col sm:flex-row items-start sm:items-center gap-4 sm:gap-6 ${scanResult.success ? 'bg-emerald-50 border-emerald-100' : (scanResult.status === 'ALREADY_USED' ? 'bg-amber-50 border-amber-100' : 'bg-red-50 border-red-100')}`}
                     >
                       {scanResult.success ? (
-                        <CheckCircle2 className="w-12 h-12 text-emerald-500 shrink-0" />
+                        <CheckCircle2 className="w-10 h-10 sm:w-12 sm:h-12 text-emerald-500 shrink-0" />
                       ) : scanResult.status === 'ALREADY_USED' ? (
-                        <History className="w-12 h-12 text-amber-500 shrink-0" />
+                        <History className="w-10 h-10 sm:w-12 sm:h-12 text-amber-500 shrink-0" />
                       ) : (
-                        <XCircle className="w-12 h-12 text-red-500 shrink-0" />
+                        <XCircle className="w-10 h-10 sm:w-12 sm:h-12 text-red-500 shrink-0" />
                       )}
-                      <div>
-                        <h4 className={`text-xl font-black ${scanResult.success ? 'text-emerald-900' : (scanResult.status === 'ALREADY_USED' ? 'text-amber-900' : 'text-red-900')}`}>
+                      <div className="flex-1">
+                        <h4 className={`text-lg sm:text-xl font-black ${scanResult.success ? 'text-emerald-900' : (scanResult.status === 'ALREADY_USED' ? 'text-amber-900' : 'text-red-900')}`}>
                           {scanResult.success ? 'Access Granted' : (scanResult.status === 'ALREADY_USED' ? 'Ticket Already Scanned' : 'Access Denied')}
                         </h4>
-                        <p className={`text-sm font-medium ${scanResult.success ? 'text-emerald-600' : (scanResult.status === 'ALREADY_USED' ? 'text-amber-700' : 'text-red-600')}`}>
+                        <p className={`text-xs sm:text-sm font-medium ${scanResult.success ? 'text-emerald-600' : (scanResult.status === 'ALREADY_USED' ? 'text-amber-700' : 'text-red-600')}`}>
                           {scanResult.success ? `Welcome, ${scanResult.attendeeName || scanResult.registration?.userName || 'Attendee'}` : scanResult.message}
                         </p>
                         {scanResult.status === 'ALREADY_USED' && scanResult.tokenOrId && (
                           <button 
                             onClick={handleResetTicketStatus} 
-                            className="mt-3 text-xs font-black bg-amber-500 text-white px-3 py-1.5 rounded-xl hover:bg-amber-600 transition-colors shadow-sm block"
+                            className="mt-3 text-xs font-black bg-amber-500 text-white px-3 py-1.5 rounded-xl hover:bg-amber-600 transition-colors shadow-sm block cursor-pointer"
                           >
                             🔄 Reset Pass Status (Demo Mode)
                           </button>
@@ -360,7 +555,7 @@ const StaffDashboard = () => {
                       </div>
                       <button 
                         onClick={() => setScanResult(null)}
-                        className="ml-auto bg-white/50 p-2 rounded-xl hover:bg-white transition-colors"
+                        className="self-end sm:self-center ml-auto bg-white/50 p-2 rounded-xl hover:bg-white transition-colors cursor-pointer"
                       >
                         <XCircle className="w-5 h-5 text-slate-400" />
                       </button>
@@ -372,18 +567,18 @@ const StaffDashboard = () => {
                           <div className="w-1.5 h-1.5 bg-primary rounded-full animate-bounce [animation-delay:0.2s]" />
                           <div className="w-1.5 h-1.5 bg-primary rounded-full animate-bounce [animation-delay:0.4s]" />
                        </div>
-                       <p className="text-slate-400 font-bold text-sm uppercase tracking-widest">Waiting for QR Code...</p>
+                       <p className="text-slate-400 font-bold text-xs sm:text-sm uppercase tracking-widest">Waiting for QR Code...</p>
                     </div>
                   )}
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-6">
-                 <div className="bg-white border border-black/5 p-6 rounded-[2rem] shadow-sm">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
+                 <div className="bg-white border border-black/5 p-5 sm:p-6 rounded-2xl sm:rounded-[2rem] shadow-sm">
                     <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Session Check-ins</p>
                     <p className="text-2xl font-black text-slate-900">{history.length}</p>
                  </div>
-                 <div className="bg-white border border-black/5 p-6 rounded-[2rem] shadow-sm">
+                 <div className="bg-white border border-black/5 p-5 sm:p-6 rounded-2xl sm:rounded-[2rem] shadow-sm">
                     <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Gate Health</p>
                     <p className="text-2xl font-black text-accent">Optimum</p>
                  </div>
@@ -398,10 +593,10 @@ const StaffDashboard = () => {
               animate={{ opacity: 1, scale: 1 }}
               className="space-y-6"
             >
-              <div className="bg-white border border-black/5 rounded-[3rem] p-8 md:p-10 shadow-sm">
+              <div className="bg-white border border-black/5 rounded-2xl sm:rounded-[3rem] p-5 sm:p-8 md:p-10 shadow-sm">
                 <h3 className="text-xl font-black text-slate-900 mb-6">Manual <span className="text-primary">Search</span></h3>
                 
-                <form onSubmit={handleManualSearch} className="flex gap-3 mb-10">
+                <form onSubmit={handleManualSearch} className="flex flex-col sm:flex-row gap-3 mb-6 sm:mb-10">
                   <div className="flex-1 relative">
                     <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
                     <input 
@@ -415,7 +610,7 @@ const StaffDashboard = () => {
                   <button 
                     type="submit"
                     disabled={searching}
-                    className="bg-primary text-white px-8 rounded-2xl font-black text-sm shadow-lg shadow-primary/20 hover:scale-[1.02] transition-all flex items-center gap-2"
+                    className="bg-primary text-white px-8 py-4 sm:py-0 rounded-2xl font-black text-sm shadow-lg shadow-primary/20 hover:scale-[1.02] transition-all flex items-center justify-center gap-2 cursor-pointer"
                   >
                     {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : "Search"}
                   </button>
@@ -424,17 +619,17 @@ const StaffDashboard = () => {
                 <div className="space-y-4">
                   {lookupResults.length > 0 ? (
                     lookupResults.map((reg) => (
-                      <div key={reg._id} className="bg-slate-50/50 border border-slate-100 rounded-[2rem] p-6 hover:border-primary/20 transition-all flex flex-col md:flex-row md:items-center gap-6">
-                        <div className="w-14 h-14 bg-white border border-slate-200 rounded-2xl flex items-center justify-center text-primary font-black text-xl shadow-sm">
+                      <div key={reg._id} className="bg-slate-50/50 border border-slate-100 rounded-2xl sm:rounded-[2rem] p-4 sm:p-6 hover:border-primary/20 transition-all flex flex-col md:flex-row md:items-center gap-4 sm:gap-6">
+                        <div className="w-12 h-12 sm:w-14 sm:h-14 bg-white border border-slate-200 rounded-2xl flex items-center justify-center text-primary font-black text-xl shadow-sm shrink-0">
                           {reg.userId?.name?.[0] || 'A'}
                         </div>
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 mb-1 flex-wrap">
                             <h4 className="font-black text-slate-900">{reg.userId?.name}</h4>
                             <span className="text-[10px] bg-slate-200 text-slate-600 px-2 py-0.5 rounded font-black uppercase tracking-tighter">{reg.ticketType}</span>
                           </div>
-                          <p className="text-xs text-slate-500 font-bold mb-2">{reg.userId?.email} • {reg.userId?.mobile}</p>
-                          <div className="flex items-center gap-4">
+                          <p className="text-xs text-slate-500 font-bold mb-2 truncate">{reg.userId?.email} • {reg.userId?.mobile}</p>
+                          <div className="flex items-center gap-4 flex-wrap">
                              <div className="flex items-center gap-1.5 text-[10px] font-black text-slate-400 uppercase tracking-widest">
                                <Ticket className="w-3 h-3 text-primary" /> {reg.registrationId}
                              </div>
@@ -443,20 +638,20 @@ const StaffDashboard = () => {
                              </div>
                           </div>
                         </div>
-                        <div className="shrink-0">
+                        <div className="shrink-0 w-full sm:w-auto">
                           {reg.hasEntered ? (
-                            <div className="flex flex-col items-end">
+                            <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-start">
                               <span className="bg-emerald-50 text-emerald-600 border border-emerald-100 px-4 py-2 rounded-xl text-xs font-black flex items-center gap-2">
                                 <CheckCircle2 className="w-4 h-4" /> ENTERED
                               </span>
-                              <span className="text-[10px] text-slate-400 font-bold mt-1 uppercase tracking-tighter">
+                              <span className="text-[10px] text-slate-400 font-bold sm:mt-1 uppercase tracking-tighter">
                                 At {new Date(reg.entryTimestamp).toLocaleTimeString()}
                               </span>
                             </div>
                           ) : (
                             <button 
                               onClick={() => handleManualCheckIn(reg)}
-                              className="bg-slate-900 text-white px-6 py-3 rounded-xl text-xs font-black hover:bg-black transition-all shadow-md"
+                              className="w-full sm:w-auto bg-slate-900 text-white px-6 py-3 rounded-xl text-xs font-black hover:bg-black transition-all shadow-md cursor-pointer"
                             >
                               Check In
                             </button>
@@ -466,10 +661,10 @@ const StaffDashboard = () => {
                     ))
                   ) : (
                     lookupQuery && !searching && (
-                      <div className="py-20 text-center">
+                      <div className="py-16 sm:py-20 text-center">
                         <User className="w-16 h-16 text-slate-100 mx-auto mb-6" />
                         <h4 className="text-xl font-black text-slate-900 mb-2">No Attendees Found</h4>
-                        <p className="text-slate-400 font-medium">We couldn't find any registrations matching "{lookupQuery}".</p>
+                        <p className="text-slate-400 font-medium text-xs sm:text-sm">We couldn't find any registrations matching "{lookupQuery}".</p>
                       </div>
                     )
                   )}
@@ -483,33 +678,51 @@ const StaffDashboard = () => {
               key="history"
               initial={{ opacity: 0, scale: 0.98 }}
               animate={{ opacity: 1, scale: 1 }}
-              className="bg-white border border-black/5 rounded-[3rem] p-8 shadow-sm overflow-hidden"
+              className="bg-white border border-black/5 rounded-2xl sm:rounded-[3rem] p-5 sm:p-8 shadow-sm overflow-hidden"
             >
-              <div className="flex items-center justify-between mb-8">
+              <div className="flex items-center justify-between mb-6 sm:mb-8">
                  <h3 className="text-xl font-black text-slate-900">Recent <span className="text-primary">Entries</span></h3>
-                 <button className="p-2 bg-slate-50 rounded-xl text-slate-400"><Search className="w-5 h-5" /></button>
+                 <button className="p-2 bg-slate-50 rounded-xl text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"><Search className="w-5 h-5" /></button>
               </div>
 
-              <div className="space-y-4">
+              <div className="space-y-3 sm:space-y-4">
                 {history.map((entry, i) => (
-                  <div key={i} className="flex items-center gap-4 p-4 bg-slate-50/50 border border-slate-100 rounded-2xl hover:border-primary/20 transition-all group">
-                    <div className="w-10 h-10 bg-white border border-slate-200 rounded-xl flex items-center justify-center text-slate-400 font-bold shadow-sm">
-                       {i+1}
+                  <div key={i} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 p-3.5 sm:p-4 bg-slate-50/50 border border-slate-100 rounded-2xl hover:border-primary/20 transition-all group">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-9 h-9 sm:w-10 sm:h-10 bg-white border border-slate-200 rounded-xl flex items-center justify-center text-slate-400 font-bold shadow-sm shrink-0 text-xs sm:text-sm">
+                         {i+1}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className="font-bold text-slate-900 text-sm truncate">{entry.user || 'Guest Attendee'}</p>
+                          <span className="text-[10px] bg-teal-50 text-teal-800 border border-teal-200 px-2 py-0.5 rounded font-black shrink-0">
+                            Scanned By: {entry.scannedByName || currentUser?.name || 'Staff Validator'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 font-medium truncate mt-0.5">
+                          {entry.event && <span className="font-bold text-slate-700 mr-2">{entry.event}</span>}
+                          Pass: <span className="font-mono text-slate-600 font-bold">{entry.ticketIdentifier || (entry.id ? entry.id.slice(0, 10) : 'N/A')}</span>
+                        </p>
+                      </div>
                     </div>
-                    <div className="flex-1">
-                      <p className="font-bold text-slate-900">{entry.user}</p>
-                      <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">{entry.id.slice(0, 8)}...</p>
-                    </div>
-                    <div className="text-right">
+                    <div className="flex items-center justify-between sm:justify-end gap-3 pl-12 sm:pl-0 shrink-0">
+                       <span className={`text-[9px] font-black uppercase tracking-widest px-2.5 py-1 rounded-md ${
+                         (entry.status === 'Success' || entry.status === 'SUCCESS')
+                           ? 'bg-emerald-50 text-emerald-600 border border-emerald-100' 
+                           : (entry.status === 'Already Used' || entry.status === 'ALREADY_USED')
+                           ? 'bg-amber-50 text-amber-600 border border-amber-100' 
+                           : 'bg-red-50 text-red-600 border border-red-100'
+                       }`}>
+                         {entry.status}
+                       </span>
                        <p className="text-xs font-black text-slate-900">{new Date(entry.time).toLocaleTimeString()}</p>
-                       <span className={`text-[9px] font-black uppercase tracking-widest ${entry.status === 'Success' ? 'text-emerald-500' : (entry.status === 'Already Used' ? 'text-amber-500' : 'text-red-500')}`}>{entry.status}</span>
                     </div>
                   </div>
                 ))}
                 {history.length === 0 && (
-                  <div className="py-20 text-center">
+                  <div className="py-16 sm:py-20 text-center">
                     <Activity className="w-12 h-12 text-slate-100 mx-auto mb-4" />
-                    <p className="text-slate-400 font-bold">No check-ins recorded yet in this session.</p>
+                    <p className="text-slate-400 font-bold text-sm">No check-ins recorded yet in this session.</p>
                   </div>
                 )}
               </div>
@@ -522,40 +735,40 @@ const StaffDashboard = () => {
 
       {/* Edit Personal Profile Modal */}
       {showEditProfile && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-md z-[9999] flex items-center justify-center p-4">
-          <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="bg-white max-w-md w-full p-10 rounded-[3rem] shadow-2xl relative">
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-md z-[9999] flex items-center justify-center p-4 overflow-y-auto">
+          <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="bg-white max-w-md w-full p-6 sm:p-10 rounded-2xl sm:rounded-[3rem] shadow-2xl relative my-auto">
              <div className="flex justify-between items-center mb-6">
                <h3 className="text-2xl font-black text-slate-900 tracking-tight">Edit Profile</h3>
-               <button onClick={() => setShowEditProfile(false)} className="text-slate-400 hover:text-slate-900 transition-colors">
+               <button onClick={() => setShowEditProfile(false)} className="text-slate-400 hover:text-slate-900 transition-colors cursor-pointer">
                  <X className="w-5 h-5" />
                </button>
              </div>
              <form onSubmit={handleUpdateMyProfile} className="space-y-4">
                <div className="space-y-1">
                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Full Name</label>
-                 <input type="text" value={profileForm.name} onChange={(e) => setProfileForm({...profileForm, name: e.target.value})} className="w-full bg-slate-50 border border-black/5 rounded-2xl p-4 outline-none focus:border-primary text-slate-900 font-medium transition-all" required />
+                 <input type="text" value={profileForm.name} onChange={(e) => setProfileForm({...profileForm, name: e.target.value})} className="w-full bg-slate-50 border border-black/5 rounded-2xl p-3.5 sm:p-4 outline-none focus:border-primary text-slate-900 font-medium transition-all text-sm" required />
                </div>
                <div className="space-y-1">
                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Email Address</label>
-                 <input type="email" value={profileForm.email} onChange={(e) => setProfileForm({...profileForm, email: e.target.value})} className="w-full bg-slate-50 border border-black/5 rounded-2xl p-4 outline-none focus:border-primary text-slate-900 font-medium transition-all" required />
+                 <input type="email" value={profileForm.email} onChange={(e) => setProfileForm({...profileForm, email: e.target.value})} className="w-full bg-slate-50 border border-black/5 rounded-2xl p-3.5 sm:p-4 outline-none focus:border-primary text-slate-900 font-medium transition-all text-sm" required />
                </div>
                <div className="space-y-1">
                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Mobile Number</label>
-                 <input type="text" placeholder="Optional" value={profileForm.mobile} onChange={(e) => setProfileForm({...profileForm, mobile: e.target.value})} className="w-full bg-slate-50 border border-black/5 rounded-2xl p-4 outline-none focus:border-primary text-slate-900 font-medium transition-all" />
+                 <input type="text" placeholder="Optional" value={profileForm.mobile} onChange={(e) => setProfileForm({...profileForm, mobile: e.target.value})} className="w-full bg-slate-50 border border-black/5 rounded-2xl p-3.5 sm:p-4 outline-none focus:border-primary text-slate-900 font-medium transition-all text-sm" />
                </div>
                <div className="space-y-1">
                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">New Password (Optional)</label>
                  <div className="relative">
-                   <input type={showProfilePassword ? "text" : "password"} placeholder="Leave blank to keep unchanged" value={profileForm.password} onChange={(e) => setProfileForm({...profileForm, password: e.target.value})} className="w-full bg-slate-50 border border-black/5 rounded-2xl p-4 pr-12 outline-none focus:border-primary text-slate-900 font-medium transition-all placeholder:text-slate-300 text-xs" />
-                   <button type="button" onClick={() => setShowProfilePassword(!showProfilePassword)} className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors p-1">
+                   <input type={showProfilePassword ? "text" : "password"} placeholder="Leave blank to keep unchanged" value={profileForm.password} onChange={(e) => setProfileForm({...profileForm, password: e.target.value})} className="w-full bg-slate-50 border border-black/5 rounded-2xl p-3.5 sm:p-4 pr-12 outline-none focus:border-primary text-slate-900 font-medium transition-all placeholder:text-slate-300 text-xs" />
+                   <button type="button" onClick={() => setShowProfilePassword(!showProfilePassword)} className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors p-1 cursor-pointer">
                      {showProfilePassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                    </button>
                  </div>
                </div>
-               <div className="flex gap-4 pt-6">
-                 <button type="button" onClick={() => setShowEditProfile(false)} className="flex-1 py-4 text-sm font-black text-slate-400 hover:text-slate-600 transition-colors">Cancel</button>
-                 <button type="submit" disabled={updatingProfile} className="flex-1 bg-primary text-white py-4 rounded-2xl font-black flex items-center justify-center gap-2 shadow-xl shadow-primary/20 transition-all hover:scale-[1.02]">
-                   {updatingProfile ? <Loader2 className="w-5 h-5 animate-spin" /> : "Save Changes"}
+               <div className="flex gap-3 sm:gap-4 pt-4 sm:pt-6">
+                 <button type="button" onClick={() => setShowEditProfile(false)} className="flex-1 py-3.5 sm:py-4 text-xs sm:text-sm font-black text-slate-400 hover:text-slate-600 transition-colors cursor-pointer">Cancel</button>
+                 <button type="submit" disabled={updatingProfile} className="flex-1 bg-primary text-white py-3.5 sm:py-4 rounded-2xl font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-xl shadow-primary/20 transition-all hover:scale-[1.02] cursor-pointer">
+                   {updatingProfile ? <Loader2 className="w-4 h-4 sm:w-5 sm:h-5 animate-spin" /> : "Save Changes"}
                  </button>
                </div>
              </form>

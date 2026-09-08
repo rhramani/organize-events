@@ -64,7 +64,7 @@ export const sendOtpForRegistration = async (req: Request, res: Response) => {
     };
 
     console.log(`\n=========================================`);
-    console.log(`🔐 EVENTPASS EMAIL OTP DISPATCHED`);
+    console.log(`🔐 EVENTORA EMAIL OTP DISPATCHED`);
     console.log(`📧 RECIPIENT: ${email}`);
     console.log(`👉 VERIFICATION CODE: ${otp}`);
     console.log(`=========================================\n`);
@@ -72,12 +72,12 @@ export const sendOtpForRegistration = async (req: Request, res: Response) => {
     const transporter = await getTransporter();
     
     const info = await transporter.sendMail({
-      from: '"EventPass Security" <noreply@eventpass.pro>',
+      from: '"Eventora Security" <kurminfotech1@gmail.com>',
       to: email,
       subject: `Your Event Verification Code: ${otp}`,
       html: `
         <div style="font-family: Arial, sans-serif; max-w: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
-          <h2 style="color: #025864; margin-bottom: 5px;">EVENTPASS</h2>
+          <h2 style="color: #025864; margin-bottom: 5px;">EVENTORA</h2>
           <p style="color: #666; font-size: 14px; margin-top: 0;">Secure Digital Validation</p>
           <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;" />
           
@@ -167,17 +167,29 @@ export const registerForEvent = async (req: Request, res: Response) => {
 
     const ev = event as any;
 
-    // Verify Organizer Wallet Subscription Balance: Prevent negative wallet depletion
+    // Verify Organizer Active Status & Subscription
     if (ev.organizerId) {
       const organizer = await User.findById(ev.organizerId);
-      if (organizer && (organizer.walletCoins === undefined || organizer.walletCoins <= 0)) {
-        return res.status(403).json({ 
-          message: 'Registration dispatch temporarily disabled. The event organizer has insufficient wallet coin balance to process new ticket issuance.' 
-        });
+      if (organizer) {
+        if (organizer.isActive === false) {
+          return res.status(403).json({ 
+            message: 'Registration dispatch temporarily disabled. The event organizer account is inactive.' 
+          });
+        }
+        if (organizer.subscription?.status && organizer.subscription.status !== 'ACTIVE') {
+          return res.status(403).json({ 
+            message: 'Registration dispatch temporarily disabled. The event organizer subscription is not active.' 
+          });
+        }
+        if (organizer.subscription?.endDate && new Date(organizer.subscription.endDate) < new Date()) {
+          return res.status(403).json({ 
+            message: 'Registration dispatch temporarily disabled. The event organizer subscription has expired.' 
+          });
+        }
       }
     }
     const isPaidEvent = Boolean(ev.isPaid ?? ev.isFree === false);
-    const paymentMethod = ev.paymentMethod === 'offline' ? 'offline' : 'online';
+    const paymentMethod = ev.paymentMethod === 'offline' ? 'offline' : ev.paymentMethod === 'both' ? 'both' : 'online';
     const ticketRow = (event.tickets || []).find((t: any) => t.category === ticketType);
     const ticketPrice = ticketRow ? Number(ticketRow.price) : 0;
 
@@ -187,7 +199,20 @@ export const registerForEvent = async (req: Request, res: Response) => {
       });
     }
 
-    const requiresRazorpay = paymentMethod === 'online' && ticketPrice > 0;
+    if (ticketRow && ticketRow.limit !== undefined && Number(ticketRow.sold || 0) >= Number(ticketRow.limit)) {
+      return res.status(400).json({ message: 'Ticket category is sold out.' });
+    }
+
+    const selectedPayOption = (
+      req.body.paymentMode ||
+      req.body.chosenPaymentMethod ||
+      (razorpayPaymentId ? 'online' : (paymentMethod === 'offline' ? 'offline' : 'online'))
+    ).toString().toLowerCase();
+
+    const requiresRazorpay = (
+      (paymentMethod === 'online' || (paymentMethod === 'both' && selectedPayOption === 'online')) &&
+      ticketPrice > 0
+    );
 
     if (requiresRazorpay) {
       if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
@@ -205,7 +230,7 @@ export const registerForEvent = async (req: Request, res: Response) => {
 
     const regCount = await Registration.countDocuments({ eventId: event._id });
     if (regCount >= event.capacity) {
-      return res.status(400).json({ message: 'Event is fully booked' });
+      return res.status(400).json({ message: 'Event capacity has been reached.' });
     }
 
     // Validate accompanying users count against subscription pass tier access rules
@@ -222,7 +247,7 @@ export const registerForEvent = async (req: Request, res: Response) => {
     // 2. Find or Create User
     let user = await User.findOne({ mobile });
     if (!user) {
-      user = new User({ name, mobile, email, city, role: 'USER' });
+      user = new User({ name, mobile, email, city });
       await user.save();
     } else {
       // Ensure email updates if changed
@@ -268,11 +293,6 @@ export const registerForEvent = async (req: Request, res: Response) => {
     });
     await registration.save();
 
-    // Deduct 1 coin from Organizer's wallet as per the registration subscription cost flow
-    if (event.organizerId) {
-      await User.findByIdAndUpdate(event.organizerId, { $inc: { walletCoins: -1 } });
-    }
-
     // Increment sold count for the corresponding ticket category
     if (event.tickets && Array.isArray(event.tickets)) {
       const ticketIdx = event.tickets.findIndex(t => t.category === ticketType);
@@ -283,48 +303,79 @@ export const registerForEvent = async (req: Request, res: Response) => {
     }
 
     const qrCodeImage = await generateQRCodeDataURL(qrToken);
+    const base64Data = qrCodeImage.includes(',') ? qrCodeImage.split(',')[1] : qrCodeImage;
+    const qrBuffer = Buffer.from(base64Data, 'base64');
 
     // Dispatch automated confirmation email containing the Digital QR Pass embedded attachment/link
     try {
       const mailer = await getTransporter();
       const guestListHtml = validGuests.length > 0 
-        ? `<p style="color: #555; font-size: 14px; margin: 0;"><strong>Accompanying Guests:</strong> ${validGuests.join(', ')}</p>`
+        ? `<p style="color: #4b5563; font-size: 14px; margin: 8px 0 0 0;"><strong>Accompanying Guests:</strong> ${validGuests.join(', ')}</p>`
         : '';
       
       const mailRes = await mailer.sendMail({
-        from: '"EventPass Concierge" <tickets@eventpass.pro>',
+        from: '"Eventora Concierge" <kurminfotech1@gmail.com>',
         to: email,
         subject: `🎟️ Your Digital Pass for ${event.title}`,
         html: `
-          <div style="font-family: 'Inter', Arial, sans-serif; max-w: 600px; margin: 0 auto; padding: 30px; background-color: #ffffff; border: 1px solid #eaeaea; border-radius: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.03);">
-            <div style="text-align: center; margin-bottom: 25px;">
-              <span style="background-color: #0d9488; color: #ffffff; padding: 4px 12px; border-radius: 20px; font-size: 11px; font-weight: bold; text-transform: uppercase; letter-spacing: 1px;">Confirmed Entry Pass</span>
+          <div style="font-family: 'Inter', -apple-system, BlinkMacSystemFont, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 32px; background-color: #ffffff; border: 1px solid #e5e7eb; border-radius: 20px; box-shadow: 0 4px 20px rgba(0,0,0,0.03);">
+            <div style="text-align: center; margin-bottom: 24px;">
+              <span style="display: inline-block; background-color: #ecfdf5; color: #059669; font-weight: 800; font-size: 11px; padding: 6px 16px; border-radius: 9999px; border: 1px solid #a7f3d0; text-transform: uppercase; letter-spacing: 1px;">
+                ✓ Confirmed Entry Pass
+              </span>
             </div>
-            <h1 style="color: #111827; font-size: 24px; font-weight: 900; text-align: center; margin-bottom: 5px;">${event.title}</h1>
-            <p style="color: #6b7280; font-size: 14px; text-align: center; margin-top: 0;">Registration ID: <strong>${registrationId}</strong></p>
-            
-            <hr style="border: none; border-top: 1px dashed #e5e7eb; margin: 25px 0;" />
-            
-            <div style="background-color: #f9fafb; padding: 20px; border-radius: 12px; margin-bottom: 25px;">
-              <p style="margin: 0 0 10px 0; color: #374151; font-size: 15px;"><strong>Primary Attendee:</strong> ${user.name}</p>
-              <p style="margin: 0 0 10px 0; color: #374151; font-size: 15px;"><strong>Ticket Tier:</strong> ${ticketType}</p>
+
+            <h1 style="color: #0f172a; font-size: 24px; font-weight: 900; text-align: center; margin: 0 0 6px 0; line-height: 1.3;">
+              ${event.title}
+            </h1>
+            <p style="color: #64748b; font-size: 14px; text-align: center; margin: 0 0 24px 0;">
+              Registration ID: <strong style="color: #0d9488;">${registrationId}</strong>
+            </p>
+
+            <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 16px; padding: 20px; margin-bottom: 24px;">
+              <p style="margin: 0 0 10px 0; color: #1f2937; font-size: 15px;"><strong>Attendee:</strong> ${name}</p>
+              <p style="margin: 0 0 10px 0; color: #1f2937; font-size: 15px;">
+                <strong>Ticket Category:</strong> 
+                <span style="background-color: #e0e7ff; color: #3730a3; padding: 3px 10px; border-radius: 6px; font-weight: bold; font-size: 12px; margin-left: 4px;">
+                  ${ticketType}
+                </span>
+              </p>
+              <p style="margin: 0 0 10px 0; color: #1f2937; font-size: 15px;">
+                <strong>Date & Time:</strong> ${new Date(event.dateTime).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}
+              </p>
+              <p style="margin: 0; color: #1f2937; font-size: 15px;">
+                <strong>Venue:</strong> ${event.venue || event.location || 'See event location'}
+              </p>
               ${guestListHtml}
             </div>
 
-            <div style="text-align: center; margin: 30px 0;">
-              <p style="font-size: 12px; color: #9ca3af; text-transform: uppercase; letter-spacing: 1.5px; font-weight: bold; margin-bottom: 15px;">Scan at Event Entrance Gate</p>
-              <img src="${qrCodeImage}" alt="Secure QR Pass" style="width: 220px; height: 220px; border: 12px solid #ffffff; box-shadow: 0 10px 25px rgba(0,0,0,0.08); border-radius: 16px;" />
+            <div style="text-align: center; margin: 28px 0; background: #f9fafb; padding: 24px; border-radius: 16px; border: 1px solid #f1f5f9;">
+              <p style="font-size: 12px; color: #64748b; text-transform: uppercase; letter-spacing: 1.5px; font-weight: 800; margin: 0 0 16px 0;">
+                SCAN AT EVENT ENTRANCE GATE
+              </p>
+              <img src="cid:pass_qr_code" alt="Secure QR Pass" style="width: 220px; height: 220px; display: block; margin: 0 auto; border: 10px solid #ffffff; box-shadow: 0 10px 25px rgba(0,0,0,0.08); border-radius: 16px;" />
+              <p style="font-size: 12px; color: #0f766e; font-family: monospace; font-weight: bold; margin: 12px 0 0 0;">
+                ${registrationId}
+              </p>
             </div>
 
-            <p style="color: #4b5563; font-size: 13px; text-align: center; line-height: 1.6;">
+            <p style="color: #4b5563; font-size: 13px; text-align: center; line-height: 1.6; margin: 0 0 24px 0;">
               Please display this pass on your mobile device or bring a printed copy for high-speed scanner gate validation.
             </p>
             
-            <div style="margin-top: 30px; padding-top: 20px; border-top: 1px solid #f3f4f6; text-align: center;">
-              <p style="font-size: 11px; color: #9ca3af;">Powered by Event Registration & Organizer Wallet Ecosystem</p>
+            <div style="margin-top: 24px; padding-top: 18px; border-top: 1px solid #f3f4f6; text-align: center;">
+              <p style="font-size: 11px; color: #9ca3af; margin: 0;">Powered by Eventora Digital Ticketing Platform</p>
             </div>
           </div>
-        `
+        `,
+        attachments: [
+          {
+            filename: `ticket-${registrationId}.png`,
+            content: qrBuffer,
+            cid: 'pass_qr_code',
+            contentType: 'image/png'
+          }
+        ]
       });
 
       const passPreview = nodemailer.getTestMessageUrl(mailRes);

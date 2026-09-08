@@ -32,11 +32,11 @@ export const createRazorpayOrder = async (req: Request, res: Response) => {
 
     const doc = event as any;
     const isPaidEvent = Boolean(doc.isPaid ?? doc.isFree === false);
-    const paymentMethod = doc.paymentMethod === 'offline' ? 'offline' : 'online';
+    const paymentMethod = doc.paymentMethod === 'offline' ? 'offline' : doc.paymentMethod === 'both' ? 'both' : 'online';
 
-    if (paymentMethod !== 'online') {
+    if (paymentMethod === 'offline') {
       return res.status(400).json({
-        message: 'Razorpay checkout is only available when the event payment method is online.'
+        message: 'Razorpay checkout is not available when the event payment method is offline only.'
       });
     }
 
@@ -56,16 +56,6 @@ export const createRazorpayOrder = async (req: Request, res: Response) => {
     const amountPaise = Math.round(price * 100);
     if (amountPaise < 100) {
       return res.status(400).json({ message: 'Payable amount must be at least ₹1 (100 paise).' });
-    }
-
-    // Gracefully support local simulated testing gateway keys to bypass actual API network calls
-    if (keyId.startsWith('rzp_test_wZ7Q')) {
-      return res.json({
-        orderId: `order_mock_${Date.now()}`,
-        amount: amountPaise,
-        currency: 'INR',
-        keyId
-      });
     }
 
     const razorpay = new Razorpay({ key_id: keyId, key_secret: keySecret });
@@ -92,55 +82,8 @@ export const createRazorpayOrder = async (req: Request, res: Response) => {
 };
 
 export const createRazorpayTopupOrder = async (req: Request, res: Response) => {
-  try {
-    const keyId = process.env.RAZORPAY_KEY_ID;
-    const keySecret = process.env.RAZORPAY_KEY_SECRET;
-    if (!keyId || !keySecret) {
-      return res.status(503).json({
-        message:
-          'Razorpay is not configured. Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET to the server environment.',
-        code: 'RAZORPAY_NOT_CONFIGURED'
-      });
-    }
-
-    const { coins } = req.body;
-    const amountCoins = Number(coins) || 100;
-    // Base unit price is ₹10 per coin to match the frontend catalog UI precisely
-    const amountPaise = Math.round(amountCoins * 10 * 100);
-
-    if (amountPaise < 100) {
-      return res.status(400).json({ message: 'Top-up amount must be at least ₹1 (1 coin).' });
-    }
-
-    // Gracefully support local simulated testing gateway keys to bypass actual API network calls
-    if (keyId.startsWith('rzp_test_wZ7Q')) {
-      return res.json({
-        orderId: `order_topup_mock_${Date.now()}`,
-        amount: amountPaise,
-        currency: 'INR',
-        keyId
-      });
-    }
-
-    const razorpay = new Razorpay({ key_id: keyId, key_secret: keySecret });
-    const order = await razorpay.orders.create({
-      amount: amountPaise,
-      currency: 'INR',
-      receipt: `topup_${Date.now()}`,
-      notes: {
-        type: 'WALLET_RECHARGE',
-        coins: String(amountCoins)
-      }
-    });
-
-    res.json({
-      orderId: order.id,
-      amount: order.amount,
-      currency: order.currency,
-      keyId
-    });
-  } catch (error: any) {
-    console.error('Razorpay create topup order error:', error);
-    res.status(500).json({ message: error?.message || 'Could not create Razorpay top-up order' });
-  }
+  return res.status(410).json({
+    message: 'Organizer wallet top-up has been decommissioned. Organizers are now managed under a subscription-based system.'
+  });
 };
+

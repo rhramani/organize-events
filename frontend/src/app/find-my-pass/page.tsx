@@ -33,27 +33,27 @@ const FindMyPass = () => {
   };
 
   return (
-    <div className="min-h-screen pt-32 pb-20 px-6 bg-slate-50">
+    <div className="min-h-screen pt-28 sm:pt-32 pb-16 sm:pb-20 px-4 sm:px-6 bg-slate-50">
       <div className="max-w-4xl mx-auto">
-        <div className="text-center mb-16">
-          <h1 className="text-4xl md:text-6xl font-black text-slate-900 mb-6">Find My <span className="text-primary">Pass</span></h1>
-          <p className="text-slate-500 font-medium max-w-lg mx-auto">Enter your registered email address to retrieve your secure digital entry passes.</p>
+        <div className="text-center mb-12 sm:mb-16">
+          <h1 className="text-3xl sm:text-5xl md:text-6xl font-black text-slate-900 mb-4 sm:mb-6">Find My <span className="text-primary">Pass</span></h1>
+          <p className="text-slate-500 font-medium max-w-lg mx-auto text-sm sm:text-base">Enter your registered email address to retrieve your secure digital entry passes.</p>
         </div>
 
-        <div className="max-w-md mx-auto mb-20">
+        <div className="max-w-md mx-auto mb-16 sm:mb-20">
           <form onSubmit={handleSearch} className="relative group">
             <div className="relative">
-              <Mail className="absolute left-6 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400 group-focus-within:text-primary transition-colors" />
+              <Mail className="absolute left-4 sm:left-6 top-1/2 -translate-y-1/2 w-4 h-4 sm:w-5 sm:h-5 text-slate-400 group-focus-within:text-primary transition-colors" />
               <input 
                 type="email"
                 placeholder="Enter Email Address"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="w-full bg-white border border-black/5 rounded-[2rem] py-6 pl-16 pr-32 focus:border-primary outline-none transition-all text-slate-900 font-bold shadow-xl shadow-black/[0.02]"
+                className="w-full bg-white border border-black/5 rounded-2xl sm:rounded-[2rem] py-4 sm:py-6 pl-11 sm:pl-16 pr-28 sm:pr-32 focus:border-primary outline-none transition-all text-slate-900 font-bold shadow-xl shadow-black/[0.02] text-base"
               />
               <button 
                 disabled={loading}
-                className="absolute right-3 top-1/2 -translate-y-1/2 bg-primary hover:bg-primary-hover text-white px-6 py-3.5 rounded-2xl font-black text-sm flex items-center gap-2 transition-all shadow-lg shadow-primary/20 disabled:opacity-50 cursor-pointer"
+                className="absolute right-2 sm:right-3 top-1/2 -translate-y-1/2 bg-primary hover:bg-primary-hover text-white px-4 sm:px-6 py-2.5 sm:py-3.5 rounded-xl sm:rounded-2xl font-black text-xs sm:text-sm flex items-center gap-1.5 sm:gap-2 transition-all shadow-lg shadow-primary/20 disabled:opacity-50 cursor-pointer"
               >
                 {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : "Search"}
               </button>
@@ -78,7 +78,7 @@ const FindMyPass = () => {
                       registrationId: pass.registrationId,
                       qrCode: pass.qrCode,
                       date: new Date(pass.eventDate).toLocaleDateString(),
-                      venue: pass.venue || "Global Arena, NYC",
+                      venue: pass.venue || "Venue TBD",
                       bannerUrl: pass.bannerUrl
                     }}
                   />

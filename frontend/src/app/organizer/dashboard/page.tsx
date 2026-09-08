@@ -24,7 +24,9 @@ import {
   X,
   Upload,
   Share2,
-  Download
+  Download,
+  Menu,
+  User
 } from 'lucide-react';
 import Link from 'next/link';
 import axios from 'axios';
@@ -50,6 +52,8 @@ function loadRazorpayScript(): Promise<boolean> {
 const OrganizerDashboard = () => {
   const [mounted, setMounted] = useState(false);
   const [activeTab, setActiveTab] = useState('events');
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [events, setEvents] = useState<any[]>([]);
   const [staff, setStaff] = useState<any[]>([]);
@@ -83,10 +87,7 @@ const OrganizerDashboard = () => {
   const [showProfilePassword, setShowProfilePassword] = useState(false);
   const [updatingProfile, setUpdatingProfile] = useState(false);
 
-  // Wallet & Registration Tab States
-  const [showRechargeModal, setShowRechargeModal] = useState(false);
-  const [rechargeCoinsAmount, setRechargeCoinsAmount] = useState<number>(100);
-  const [rechargingWallet, setRechargingWallet] = useState(false);
+  // Registration Tab States
   const [registeredUsers, setRegisteredUsers] = useState<any[]>([]);
   const [loadingRegistrations, setLoadingRegistrations] = useState(false);
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
@@ -174,6 +175,13 @@ const OrganizerDashboard = () => {
     if (!editingEvent) return;
     setSavingEdit(true);
     try {
+      const sumLimit = (editingEvent.tickets || []).reduce((acc: number, t: any) => acc + Number(t.limit || 0), 0);
+      if (sumLimit > Number(editingEvent.capacity || 0)) {
+        toast.error("Ticket capacity cannot exceed the total event capacity.");
+        setSavingEdit(false);
+        return;
+      }
+
       const token = secureGetToken();
       const { ticketsBreakdown, totalRegistered, ...rest } = editingEvent;
       const payload = {
@@ -216,6 +224,13 @@ const OrganizerDashboard = () => {
     if (!token) {
       router.push('/login');
       return;
+    }
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get('tab');
+      if (tabParam && ['events', 'staff', 'registrations', 'reports'].includes(tabParam)) {
+        setActiveTab(tabParam);
+      }
     }
     fetchData();
 
@@ -379,90 +394,6 @@ const OrganizerDashboard = () => {
     }
   };
 
-  const handleRechargeWallet = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (rechargeCoinsAmount < 1) {
-      toast.error('Minimum top-up is 1 coin.');
-      return;
-    }
-    setRechargingWallet(true);
-    const toastId = toast.loading('Connecting secure gateway for wallet top-up...');
-    try {
-      const ok = await loadRazorpayScript();
-      if (!ok) {
-        toast.error('Could not load Razorpay checkout script.', { id: toastId });
-        setRechargingWallet(false);
-        return;
-      }
-      const token = secureGetToken();
-      const { data } = await axios.post('http://localhost:5000/api/payments/razorpay/create-topup-order', {
-        coins: rechargeCoinsAmount
-      }, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-
-      toast.dismiss(toastId);
-      const isMockOrder = data.orderId.startsWith('order_topup_mock_');
-      const RazorpayCtor = (window as unknown as { Razorpay: new (opts: Record<string, unknown>) => { open: () => void; on: (ev: string, fn: (e: unknown) => void) => void } }).Razorpay;
-
-      const options = {
-        key: data.keyId,
-        amount: data.amount,
-        currency: data.currency || 'INR',
-        name: 'EventPass Platform',
-        description: `Wallet Recharge — ${rechargeCoinsAmount} Coins`,
-        order_id: isMockOrder ? undefined : data.orderId,
-        handler: async (response: {
-          razorpay_order_id?: string;
-          razorpay_payment_id: string;
-          razorpay_signature?: string;
-        }) => {
-          const verifyToastId = toast.loading('Verifying secure transaction...');
-          try {
-            const res = await axios.post('http://localhost:5000/api/organizer/wallet/recharge', {
-              coins: rechargeCoinsAmount,
-              razorpayOrderId: response.razorpay_order_id || data.orderId,
-              razorpayPaymentId: response.razorpay_payment_id || `pay_mock_${Date.now()}`,
-              razorpaySignature: response.razorpay_signature || 'demo_signature'
-            }, {
-              headers: { Authorization: `Bearer ${token}` }
-            });
-            toast.success(res.data.message || 'Coins credited successfully!', { id: verifyToastId });
-            if (res.data.user) {
-              setCurrentUser(res.data.user);
-              secureSetItem('user', res.data.user);
-            }
-            setShowRechargeModal(false);
-          } catch (err: any) {
-            toast.error(err.response?.data?.message || 'Failed to complete wallet recharge', { id: verifyToastId });
-          } finally {
-            setRechargingWallet(false);
-          }
-        },
-        prefill: {
-          name: currentUser?.name || 'Organizer',
-          email: currentUser?.email || '',
-          contact: currentUser?.mobile || ''
-        },
-        theme: { color: '#f59e0b' },
-        modal: {
-          ondismiss: () => setRechargingWallet(false)
-        }
-      };
-
-      const rzp = new RazorpayCtor(options);
-      rzp.on('payment.failed', (res: unknown) => {
-        const err = (res as { error?: { description?: string } })?.error;
-        toast.error(err?.description || 'Payment failed');
-        setRechargingWallet(false);
-      });
-      rzp.open();
-    } catch (error: any) {
-      toast.error(error.response?.data?.message || 'Failed to initialize payment checkout', { id: toastId });
-      setRechargingWallet(false);
-    }
-  };
-
   const handleLogout = () => {
     localStorage.clear();
     toast.success('Logged out successfully');
@@ -529,7 +460,13 @@ const OrganizerDashboard = () => {
 
   if (!mounted) return null;
 
-  const isLocked = !currentUser?.walletCoins || currentUser?.walletCoins <= 0;
+  const isInactive = currentUser?.isActive === false;
+  const isSubscriptionInactive = currentUser?.subscription?.status && currentUser?.subscription?.status !== 'ACTIVE';
+  const isLocked = isInactive || isSubscriptionInactive;
+  const maxEventsAllowed = currentUser?.subscription?.maxEvents ?? 10;
+  const isEventLimitReached = events.length >= maxEventsAllowed;
+  const maxStaffAllowed = currentUser?.subscription?.maxStaff ?? 20;
+  const isStaffLimitReached = staff.length >= maxStaffAllowed;
 
   const tabs = [
     { id: 'events', label: 'My Events', icon: <Calendar className="w-4 h-4" /> },
@@ -541,26 +478,33 @@ const OrganizerDashboard = () => {
   return (
     <div className="h-screen w-full flex bg-background overflow-hidden dashboard-layout">
       {/* Sidebar */}
-      <div className="w-64 bg-white border-r border-black/5 flex flex-col justify-between shrink-0 hidden md:flex">
-        <div>
+      <div 
+        className={`bg-white border-r border-black/5 flex flex-col justify-between shrink-0 hidden md:flex transition-all duration-300 ease-in-out overflow-hidden ${
+          desktopSidebarOpen ? 'w-64' : 'w-0 border-r-0'
+        }`}
+      >
+        <div className="w-64">
           {/* Logo */}
           <div className="h-20 px-6 flex items-center border-b border-black/5">
             <div className="flex items-center gap-2 group">
               <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center shadow-lg shadow-primary/20 group-hover:rotate-6 transition-transform">
                 <Ticket className="text-white w-5 h-5" />
               </div>
-              <span className="text-lg font-black tracking-tighter text-foreground">EVENT<span className="text-primary">PASS</span></span>
+              <span className="text-lg font-black tracking-tighter text-foreground">EVENT<span className="text-primary">ORA</span></span>
             </div>
           </div>
 
           {/* Navigation */}
           <div className="p-4 space-y-2">
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-4 px-2">General</p>
             {tabs.map((tab) => (
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all w-full ${activeTab === tab.id ? 'bg-primary/5 text-primary' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-50'}`}
+                className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all w-full cursor-pointer ${
+                  activeTab === tab.id
+                    ? 'bg-primary/5 text-primary'
+                    : 'text-slate-500 hover:text-slate-900 hover:bg-slate-50'
+                }`}
               >
                 {tab.icon}
                 {tab.label}
@@ -570,10 +514,28 @@ const OrganizerDashboard = () => {
         </div>
 
         {/* Bottom Section */}
-        <div className="p-4 border-t border-black/5">
+        <div className="w-64 p-4 border-t border-black/5 space-y-2">
+          {currentUser && (
+            <div 
+              onClick={() => {
+                setProfileForm({ name: currentUser?.name || '', email: currentUser?.email || '', mobile: currentUser?.mobile || '', password: '' });
+                setShowEditProfile(true);
+              }}
+              className="flex items-center gap-3 px-3 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 transition-all cursor-pointer border border-black/5 group"
+              title="Click to edit profile"
+            >
+              <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary font-black text-xs flex items-center justify-center border border-primary/20 shrink-0">
+                {currentUser.name?.charAt(0) || 'U'}
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-xs font-bold text-slate-900 truncate group-hover:text-primary transition-colors">{currentUser.name}</p>
+                <p className="text-[10px] text-primary uppercase tracking-widest font-black truncate">Organizer Profile</p>
+              </div>
+            </div>
+          )}
           <button
             onClick={handleLogout}
-            className="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold text-red-500 hover:bg-red-50 transition-all w-full"
+            className="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold text-red-500 hover:bg-red-50 transition-all w-full cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
             Logout
@@ -581,38 +543,157 @@ const OrganizerDashboard = () => {
         </div>
       </div>
 
+      {/* Mobile Drawer Navigation */}
+      <AnimatePresence>
+        {mobileSidebarOpen && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setMobileSidebarOpen(false)}
+              className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 md:hidden"
+            />
+            <motion.div
+              initial={{ x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '-100%' }}
+              transition={{ type: 'spring', damping: 25, stiffness: 200 }}
+              className="fixed inset-y-0 left-0 w-72 max-w-[85vw] bg-white z-50 shadow-2xl flex flex-col justify-between md:hidden"
+            >
+              <div>
+                {/* Logo & Close */}
+                <div className="h-20 px-6 flex items-center justify-between border-b border-black/5">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center shadow-lg shadow-primary/20">
+                      <Ticket className="text-white w-5 h-5" />
+                    </div>
+                    <span className="text-lg font-black tracking-tighter text-foreground">
+                      EVENT<span className="text-primary">ORA</span>
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => setMobileSidebarOpen(false)}
+                    className="p-2 rounded-xl text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                {/* Navigation */}
+                <div className="p-4 space-y-2">
+                  {tabs.map((tab) => (
+                    <button
+                      key={tab.id}
+                      onClick={() => {
+                        setActiveTab(tab.id);
+                        setMobileSidebarOpen(false);
+                      }}
+                      className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all w-full cursor-pointer ${
+                        activeTab === tab.id
+                          ? 'bg-primary/5 text-primary'
+                          : 'text-slate-500 hover:text-slate-900 hover:bg-slate-50'
+                      }`}
+                    >
+                      {tab.icon}
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Bottom Section */}
+              <div className="p-4 border-t border-black/5 space-y-2">
+                {currentUser && (
+                  <div 
+                    onClick={() => {
+                      setProfileForm({ name: currentUser?.name || '', email: currentUser?.email || '', mobile: currentUser?.mobile || '', password: '' });
+                      setShowEditProfile(true);
+                      setMobileSidebarOpen(false);
+                    }}
+                    className="flex items-center gap-3 p-2 rounded-xl bg-slate-50 hover:bg-slate-100 transition-colors cursor-pointer"
+                  >
+                    <div className="w-9 h-9 bg-primary/10 rounded-full flex items-center justify-center text-primary font-bold text-xs border border-primary/20 capitalize shrink-0">
+                      {currentUser.name?.charAt(0) || 'U'}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold text-slate-900 truncate">{currentUser.name}</p>
+                      <p className="text-[10px] text-primary uppercase tracking-widest font-black truncate">Organizer Profile</p>
+                    </div>
+                  </div>
+                )}
+                <button
+                  onClick={handleLogout}
+                  className="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold text-red-500 hover:bg-red-50 transition-all w-full cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  Logout
+                </button>
+              </div>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
+
       {/* Main Content */}
       <div className="flex-1 flex flex-col h-full overflow-hidden relative">
 
         {/* Mobile Header (Visible only on small screens) */}
-        <div className="md:hidden h-20 bg-white border-b border-black/5 px-4 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center">
-              <Ticket className="text-white w-5 h-5" />
-            </div>
-            <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-full py-1 pl-2 pr-1 shadow-xs">
-              <span className="text-xs">🪙</span>
-              <span className="text-[10px] font-black text-slate-800">{currentUser?.walletCoins ?? 0}</span>
-              <button
-                onClick={() => setShowRechargeModal(true)}
-                className="bg-primary text-white rounded-full px-2 py-0.5 text-[9px] font-bold ml-1"
-              >
-                + Add
-              </button>
+        <div className="md:hidden bg-white border-b border-black/5 px-4 py-3 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2.5">
+            <button
+              onClick={() => setMobileSidebarOpen(true)}
+              className="p-2 -ml-1 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-all cursor-pointer"
+              aria-label="Open sidebar menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center shadow-md shadow-primary/20">
+                <Ticket className="text-white w-4 h-4" />
+              </div>
+              <span className="text-sm font-black tracking-tight text-foreground block leading-none">
+                EVENT<span className="text-primary">ORA</span>
+              </span>
             </div>
           </div>
-          <button onClick={handleLogout} className="p-2 text-red-500 bg-red-50 rounded-lg">
-            <LogOut className="w-5 h-5" />
-          </button>
+          
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 rounded-full py-1 px-2.5 shadow-xs">
+              <div className={`w-1.5 h-1.5 rounded-full ${currentUser?.isActive === false ? 'bg-rose-500' : 'bg-emerald-500'}`} />
+              <span className="text-[10px] font-black text-emerald-950">
+                {currentUser?.subscription?.plan || 'Starter'}
+              </span>
+            </div>
+            {currentUser && (
+              <button
+                onClick={() => {
+                  setProfileForm({ name: currentUser?.name || '', email: currentUser?.email || '', mobile: currentUser?.mobile || '', password: '' });
+                  setShowEditProfile(true);
+                }}
+                className="w-8 h-8 bg-primary/10 rounded-full flex items-center justify-center text-primary font-bold text-xs border border-primary/20 capitalize cursor-pointer shrink-0"
+                title="Edit Profile"
+              >
+                {currentUser.name?.charAt(0) || 'U'}
+              </button>
+            )}
+            <button
+              onClick={handleLogout}
+              className="p-2 text-red-500 bg-red-50 hover:bg-red-100 rounded-lg transition-colors cursor-pointer shrink-0"
+              title="Logout"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Mobile Tabs */}
-        <div className="md:hidden flex gap-2 p-4 bg-white border-b border-black/5 overflow-x-auto no-scrollbar shrink-0">
+        <div className="md:hidden flex gap-2 p-3 bg-white border-b border-black/5 overflow-x-auto no-scrollbar shrink-0">
           {tabs.map((tab) => (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all whitespace-nowrap ${activeTab === tab.id ? 'bg-primary/5 text-primary' : 'text-slate-500 bg-slate-50'}`}
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${activeTab === tab.id ? 'bg-primary/5 text-primary' : 'text-slate-500 bg-slate-50'}`}
             >
               {tab.icon}
               {tab.label}
@@ -622,25 +703,32 @@ const OrganizerDashboard = () => {
 
         {/* Top Navbar (Desktop) */}
         <div className="hidden md:flex h-20 bg-white border-b border-black/5 px-8 items-center justify-between shrink-0">
-          <div>
-            <h1 className="text-2xl font-black text-slate-900 tracking-tight capitalize">{activeTab}</h1>
+          <div className="flex items-center gap-4">
+            <button
+              onClick={() => setDesktopSidebarOpen(!desktopSidebarOpen)}
+              className="p-2.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-all cursor-pointer border border-black/5 shadow-xs flex items-center justify-center group"
+              title={desktopSidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
+              aria-label="Toggle sidebar"
+            >
+              <Menu className="w-5 h-5 group-hover:text-primary transition-colors" />
+            </button>
           </div>
           <div className="flex items-center gap-4">
-            {/* Wallet Widget */}
-            <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-full py-1.5 pl-3 pr-1.5 shadow-xs">
+            {/* Subscription Badge */}
+            <div className="flex items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-2xl py-1.5 px-3.5 shadow-xs">
               <div className="flex items-center gap-1.5">
-                <span className="text-base">🪙</span>
-                <span className="text-xs font-black text-slate-800">
-                  {currentUser?.walletCoins ?? 0} <span className="text-[9px] text-gray-400 font-bold uppercase">Coins</span>
+                <div className={`w-2 h-2 rounded-full ${currentUser?.isActive === false ? 'bg-rose-500' : 'bg-emerald-500 animate-pulse'}`} />
+                <span className="text-xs font-black text-slate-900">
+                  {currentUser?.subscription?.plan || 'Starter'} Plan
                 </span>
               </div>
-              <button
-                onClick={() => setShowRechargeModal(true)}
-                className="bg-primary hover:bg-primary-hover text-white rounded-full px-3 py-1 text-[10px] font-black transition-all shadow-xs cursor-pointer"
-                title="Top-up Wallet Coins via Gateway"
-              >
-                + Top-up
-              </button>
+              <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full ${
+                (currentUser?.isActive !== false && currentUser?.subscription?.status === 'ACTIVE')
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : 'bg-rose-100 text-rose-800'
+              }`}>
+                {currentUser?.isActive === false ? 'Deactivated' : (currentUser?.subscription?.status || 'Active')}
+              </span>
             </div>
 
             {currentUser && (
@@ -654,7 +742,7 @@ const OrganizerDashboard = () => {
               >
                 <div className="text-right hidden lg:block">
                   <p className="text-sm font-bold text-slate-900 leading-none mb-1 group-hover:text-primary transition-colors">{currentUser.name}</p>
-                  <p className="text-[10px] text-primary uppercase tracking-widest font-black leading-none">{currentUser.role === 'SUPER_ADMIN' ? 'Super Admin' : 'Organizer'}</p>
+                  <p className="text-[10px] text-primary uppercase tracking-widest font-black leading-none">{currentUser.role === 'ADMIN' ? 'Admin' : 'Organizer'}</p>
                 </div>
                 <div className="w-10 h-10 bg-primary/10 rounded-full flex items-center justify-center text-primary font-bold shadow-sm border border-primary/20 capitalize">
                   {currentUser.name?.charAt(0) || 'U'}
@@ -666,7 +754,7 @@ const OrganizerDashboard = () => {
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto p-4 md:p-8">
-          <div className="max-w-6xl mx-auto space-y-8">
+          <div className="w-full max-w-7xl 2xl:max-w-[1600px] mx-auto space-y-8">
             <AnimatePresence mode="wait">
               {activeTab === 'events' && (
                 <motion.div
@@ -684,12 +772,20 @@ const OrganizerDashboard = () => {
                     {isLocked ? (
                       <button 
                         onClick={() => {
-                          toast.error("Ecosystem locked: Please top-up wallet coins to add new events.");
-                          setShowRechargeModal(true);
+                          toast.error(isInactive ? "Account Inactive: Contact platform admin to restore access." : "Subscription Inactive: Please renew your plan.");
                         }} 
-                        className="bg-slate-200 text-slate-400 cursor-not-allowed px-5 py-3 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 shrink-0 self-start sm:self-auto"
+                        className="bg-rose-100 text-rose-600 cursor-not-allowed px-5 py-3 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 shrink-0 self-start sm:self-auto"
                       >
                         <Plus className="w-4 h-4" /> Create Event (Locked)
+                      </button>
+                    ) : isEventLimitReached ? (
+                      <button 
+                        onClick={() => {
+                          toast.error(`Event limit reached (${maxEventsAllowed} events). Contact administrator to upgrade subscription plan.`);
+                        }} 
+                        className="bg-amber-100 text-amber-800 cursor-not-allowed px-5 py-3 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 shrink-0 self-start sm:self-auto"
+                      >
+                        <Plus className="w-4 h-4" /> Limit Reached ({events.length}/{maxEventsAllowed})
                       </button>
                     ) : (
                       <Link href="/organizer/events/new" className="bg-primary hover:opacity-90 text-white px-5 py-3 rounded-xl text-xs font-black transition-all shadow-md shadow-primary/10 flex items-center justify-center gap-2 shrink-0 self-start sm:self-auto cursor-pointer">
@@ -699,31 +795,41 @@ const OrganizerDashboard = () => {
                   </div>
 
                   {isLocked && (
-                    <div className="bg-amber-50 border border-amber-200/80 rounded-2xl p-4 flex items-start gap-3">
-                      <span className="text-xl shrink-0">⚠️</span>
+                    <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-start gap-3">
+                      <span className="text-xl shrink-0">🚫</span>
                       <div className="space-y-1">
-                        <p className="text-xs font-black text-amber-900">Wallet Empty — CRUD & Registration Dispatch Locked</p>
-                        <p className="text-[11px] font-medium text-amber-800 leading-relaxed">
-                          Your account has 0 active wallet coins. You can view your portal statistics, but creating new events, live edits, or receiving new attendee signups requires a positive coin balance.
+                        <p className="text-xs font-black text-rose-900">
+                          {isInactive ? 'Organizer Account Inactive' : 'Subscription Inactive or Expired'}
                         </p>
-                        <button
-                          onClick={() => setShowRechargeModal(true)}
-                          className="text-xs font-black text-primary hover:underline block pt-1 cursor-pointer"
-                        >
-                          🪙 Top-up coins now to restore ecosystem access &rarr;
-                        </button>
+                        <p className="text-[11px] font-medium text-rose-800 leading-relaxed">
+                          {isInactive 
+                            ? 'Your organizer profile has been deactivated by the platform administrator. All event creation, modifications, and gate staff scanning are currently disabled.' 
+                            : 'Your current subscription plan status is inactive. Contact the platform administrator to activate your plan.'}
+                        </p>
                       </div>
                     </div>
                   )}
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+                  {!isLocked && isEventLimitReached && (
+                    <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-start gap-3">
+                      <span className="text-xl shrink-0">⚠️</span>
+                      <div className="space-y-1">
+                        <p className="text-xs font-black text-amber-900">Subscription Quota Reached</p>
+                        <p className="text-[11px] font-medium text-amber-800 leading-relaxed">
+                          You have published {events.length} of {maxEventsAllowed} events permitted on your {currentUser?.subscription?.plan || 'Starter'} plan. Upgrade your plan to create more events.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-8">
                     {events.map((event, i) => (
-                      <div key={event._id} className="bg-white border border-black/5 rounded-[2.5rem] p-8 group hover:shadow-2xl hover:shadow-primary/5 transition-all duration-500 relative flex flex-col">
+                      <div key={event._id} className="bg-white border border-black/5 rounded-2xl sm:rounded-[2.5rem] p-5 sm:p-8 group hover:shadow-2xl hover:shadow-primary/5 transition-all duration-500 relative flex flex-col">
                         <div className="flex justify-between items-center mb-6">
                           <button
                             onClick={() => {
                               if (isLocked) {
-                                toast.error("Ecosystem locked: Top-up wallet coins to update status.");
+                                toast.error("Account locked: Please contact admin to activate subscription.");
                                 return;
                               }
                               handleToggleStatus(event);
@@ -766,7 +872,7 @@ const OrganizerDashboard = () => {
                                     isPaid: event.isPaid ?? !event.isFree,
                                     passUserLimit: event.passUserLimit || 1,
                                     paymentMethod:
-                                      event.paymentMethod === 'offline' || event.paymentMethod === 'online'
+                                      event.paymentMethod === 'offline' || event.paymentMethod === 'online' || event.paymentMethod === 'both'
                                         ? event.paymentMethod
                                         : 'online',
                                     dateTime: event.dateTime ? new Date(event.dateTime).toISOString().slice(0, 16) : '',
@@ -843,12 +949,20 @@ const OrganizerDashboard = () => {
                     {isLocked ? (
                       <button
                         onClick={() => {
-                          toast.error("Ecosystem locked: Top-up wallet coins to add staff validators.");
-                          setShowRechargeModal(true);
+                          toast.error(isInactive ? "Account Inactive: Contact platform admin." : "Subscription Inactive: Please renew your plan.");
                         }}
-                        className="bg-slate-200 text-slate-400 cursor-not-allowed px-5 py-3 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 shrink-0 self-start sm:self-auto"
+                        className="bg-rose-100 text-rose-600 cursor-not-allowed px-5 py-3 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 shrink-0 self-start sm:self-auto"
                       >
                         <UserPlus className="w-4 h-4" /> Add Team Member (Locked)
+                      </button>
+                    ) : isStaffLimitReached ? (
+                      <button
+                        onClick={() => {
+                          toast.error(`Staff quota reached (${maxStaffAllowed} members). Upgrade subscription to add more staff.`);
+                        }}
+                        className="bg-amber-100 text-amber-800 cursor-not-allowed px-5 py-3 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 shrink-0 self-start sm:self-auto"
+                      >
+                        <UserPlus className="w-4 h-4" /> Staff Limit Reached ({staff.length}/{maxStaffAllowed})
                       </button>
                     ) : (
                       <button
@@ -861,12 +975,24 @@ const OrganizerDashboard = () => {
                   </div>
 
                   {isLocked && (
-                    <div className="bg-amber-50 border border-amber-200/80 rounded-2xl p-4 flex items-start gap-3">
+                    <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-start gap-3">
+                      <span className="text-xl shrink-0">🚫</span>
+                      <div className="space-y-1">
+                        <p className="text-xs font-black text-rose-900">Staff Validation Disabled</p>
+                        <p className="text-[11px] font-medium text-rose-800 leading-relaxed">
+                          Because your organizer account or subscription is currently inactive, all your gate staff members are automatically blocked from logging into the portal and validating tickets.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {!isLocked && isStaffLimitReached && (
+                    <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-start gap-3">
                       <span className="text-xl shrink-0">⚠️</span>
                       <div className="space-y-1">
-                        <p className="text-xs font-black text-amber-900">Wallet Empty — Staff Account Creation Locked</p>
+                        <p className="text-xs font-black text-amber-900">Staff Quota Limit Reached</p>
                         <p className="text-[11px] font-medium text-amber-800 leading-relaxed">
-                          Your balance is 0 coins. You can inspect existing authorized validators, but provisioning new staff accounts or revoking roles requires active top-up credits.
+                          You have created {staff.length} of {maxStaffAllowed} gate staff members permitted under your subscription. Contact admin to expand staff capacity.
                         </p>
                       </div>
                     </div>
@@ -1043,11 +1169,11 @@ const OrganizerDashboard = () => {
                         {/* Premium Visual Arrival Progress Bar */}
                         {totalRegisteredCount > 0 && (
                           <div className="bg-slate-50/60 border border-black/5 p-4 rounded-2xl space-y-2.5">
-                            <div className="flex justify-between items-center text-xs">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                               <span className="font-bold text-slate-700">
                                 Event Verification Ratio: <span className="text-emerald-600 font-black">{totalEnteredCount}</span> out of <span className="text-slate-900 font-black">{totalRegisteredCount}</span> registered users arrived
                               </span>
-                              <span className="font-black text-emerald-700 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-0.5 rounded-lg text-[10px]">
+                              <span className="font-black text-emerald-700 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-0.5 rounded-lg text-[10px] self-start sm:self-auto shrink-0">
                                 {arrivalRate}% Verified Entry
                               </span>
                             </div>
@@ -1063,7 +1189,7 @@ const OrganizerDashboard = () => {
                         )}
 
                         {/* Interactive Query & Filtering Selectors */}
-                        <div className="flex flex-col md:flex-row gap-3">
+                        <div className="flex flex-col sm:flex-row gap-3">
                           <input
                             type="text"
                             placeholder="Search attendee name, email, phone, ticket ID..."
@@ -1083,22 +1209,22 @@ const OrganizerDashboard = () => {
                             ))}
                           </select>
 
-                          <div className="flex bg-slate-50 border border-black/5 rounded-xl p-1 self-start md:self-auto">
+                          <div className="flex bg-slate-50 border border-black/5 rounded-xl p-1 w-full sm:w-auto justify-between sm:justify-start">
                             <button
                               onClick={() => setStatusFilter('ALL')}
-                              className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all cursor-pointer ${statusFilter === 'ALL' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
+                              className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all cursor-pointer text-center ${statusFilter === 'ALL' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
                             >
                               All
                             </button>
                             <button
                               onClick={() => setStatusFilter('CHECKED_IN')}
-                              className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all cursor-pointer ${statusFilter === 'CHECKED_IN' ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-400 hover:text-emerald-600'}`}
+                              className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all cursor-pointer text-center ${statusFilter === 'CHECKED_IN' ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-400 hover:text-emerald-600'}`}
                             >
                               Entered
                             </button>
                             <button
                               onClick={() => setStatusFilter('CONFIRMED')}
-                              className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all cursor-pointer ${statusFilter === 'CONFIRMED' ? 'bg-amber-500 text-white shadow-sm' : 'text-slate-400 hover:text-amber-600'}`}
+                              className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all cursor-pointer text-center ${statusFilter === 'CONFIRMED' ? 'bg-amber-500 text-white shadow-sm' : 'text-slate-400 hover:text-amber-600'}`}
                             >
                               Pending
                             </button>
@@ -1111,8 +1237,8 @@ const OrganizerDashboard = () => {
                           </div>
                         ) : registeredUsers.length > 0 ? (
                           <div className="space-y-6">
-                            <div className="overflow-x-auto">
-                              <table className="w-full text-left">
+                            <div className="hidden md:block overflow-x-auto">
+                              <table className="w-full text-left min-w-[700px]">
                                 <thead>
                                   <tr className="text-[10px] text-slate-400 font-black uppercase tracking-[0.2em] border-b border-slate-50">
                                     <th className="pb-6">Attendee Profile</th>
@@ -1177,6 +1303,60 @@ const OrganizerDashboard = () => {
                                   ))}
                                 </tbody>
                               </table>
+                            </div>
+
+                            {/* Mobile List View */}
+                            <div className="md:hidden space-y-4">
+                              {registeredUsers.map((reg, i) => (
+                                <div key={reg._id || i} className="p-4 bg-slate-50/70 rounded-2xl border border-black/5 flex flex-col gap-3">
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="flex items-center gap-3 min-w-0">
+                                      <div className="w-10 h-10 bg-primary/10 text-primary rounded-xl flex items-center justify-center font-black shrink-0">
+                                        {(reg.userId?.name || 'U')[0]}
+                                      </div>
+                                      <div className="min-w-0">
+                                        <p className="font-black text-slate-900 text-sm truncate">{reg.userId?.name || 'Unknown User'}</p>
+                                        <p className="text-[10px] text-slate-500 font-bold truncate">{reg.userId?.email || 'N/A'}</p>
+                                        {reg.userId?.mobile && <p className="text-[10px] text-slate-400 font-bold">{reg.userId?.mobile}</p>}
+                                      </div>
+                                    </div>
+                                    <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase shrink-0 ${
+                                      reg.hasEntered
+                                        ? 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/20'
+                                        : 'bg-amber-500/10 text-amber-600 border border-amber-500/20'
+                                    }`}>
+                                      {reg.hasEntered ? 'ENTERED' : (reg.status || 'CONFIRMED')}
+                                    </span>
+                                  </div>
+
+                                  <div className="grid grid-cols-2 gap-2 text-xs pt-2 border-t border-black/5">
+                                    <div>
+                                      <span className="text-[9px] font-black text-slate-400 uppercase tracking-wider block">Event</span>
+                                      <p className="font-bold text-slate-800 truncate text-[11px]">{reg.eventId?.title || 'External Event'}</p>
+                                    </div>
+                                    <div className="text-right">
+                                      <span className="text-[9px] font-black text-slate-400 uppercase tracking-wider block">Pass ID</span>
+                                      <p className="font-black text-slate-900 text-[11px]">{reg.registrationId || 'N/A'}</p>
+                                    </div>
+                                  </div>
+
+                                  {reg.accompanyingUsers && reg.accompanyingUsers.length > 0 && (
+                                    <div className="flex flex-wrap gap-1 pt-1">
+                                      {reg.accompanyingUsers.map((guest: string, gIdx: number) => (
+                                        <span key={gIdx} className="bg-primary/5 border border-primary/10 text-primary px-2 py-0.5 rounded text-[9px] font-bold">
+                                          👤 {guest}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+
+                                  {(reg.entryTimestamp || reg.scannedAt) && (
+                                    <div className="text-[9px] text-slate-400 font-bold uppercase pt-1 border-t border-black/5 text-right">
+                                      Verified: {new Date(reg.entryTimestamp || reg.scannedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                    </div>
+                                  )}
+                                </div>
+                              ))}
                             </div>
 
                             {/* Pagination Controls - Only show if more than 10 total entries exist */}
@@ -1246,43 +1426,57 @@ const OrganizerDashboard = () => {
                   key="reports"
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
-                  className="bg-white border border-black/5 rounded-[3rem] p-8 md:p-12 shadow-sm"
+                  className="bg-white border border-black/5 rounded-2xl sm:rounded-[3rem] p-5 sm:p-8 md:p-12 shadow-sm"
                 >
-                  <div className="flex items-center justify-between mb-10">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
                     <div>
                       <h3 className="text-2xl font-black text-slate-900 tracking-tight">Activity <span className="text-primary">Log</span></h3>
-                      <p className="text-slate-500 text-sm font-medium">Real-time check-in updates across all your events.</p>
+                      <p className="text-slate-500 text-xs sm:text-sm font-medium">Real-time check-in updates across all your events.</p>
                     </div>
-                    <div className="flex gap-4">
-                      <div className="bg-slate-50 p-4 rounded-2xl border border-black/5 text-center min-w-[120px]">
+                    <div className="grid grid-cols-2 sm:flex gap-3 w-full sm:w-auto">
+                      <div className="bg-slate-50 p-3 sm:p-4 rounded-2xl border border-black/5 text-center flex-1 sm:min-w-[120px]">
                         <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Registrations</p>
                         <p className="text-xl font-black text-slate-900">{stats.totalRegistrations}</p>
                       </div>
-                      <div className="bg-slate-50 p-4 rounded-2xl border border-black/5 text-center min-w-[120px]">
+                      <div className="bg-slate-50 p-3 sm:p-4 rounded-2xl border border-black/5 text-center flex-1 sm:min-w-[120px]">
                         <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Entry Rate</p>
                         <p className="text-xl font-black text-primary">{stats.validationRate}</p>
                       </div>
                     </div>
                   </div>
 
-                  <div className="space-y-4">
+                  <div className="space-y-3 sm:space-y-4">
                     {stats.recentScans?.map((scan: any, i: number) => (
-                      <div key={i} className="flex items-center gap-6 p-6 bg-slate-50/50 border border-slate-100 rounded-[2rem] hover:border-primary/20 transition-all group">
-                        <div className="w-14 h-14 bg-white border border-slate-200 rounded-2xl flex items-center justify-center text-primary shadow-sm group-hover:scale-110 transition-transform">
-                          <Activity className="w-6 h-6" />
-                        </div>
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <p className="font-black text-slate-900">{scan.user}</p>
-                            <span className="text-[10px] bg-accent/10 text-accent px-2 py-0.5 rounded font-black uppercase">Verified</span>
+                      <div key={i} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-6 p-4 sm:p-6 bg-slate-50/50 border border-slate-100 rounded-2xl sm:rounded-[2rem] hover:border-primary/20 transition-all group">
+                        <div className="flex items-center gap-4">
+                          <div className="w-12 h-12 sm:w-14 sm:h-14 bg-white border border-slate-200 rounded-2xl flex items-center justify-center text-primary shadow-sm group-hover:scale-110 transition-transform shrink-0">
+                            <Activity className="w-5 h-5 sm:w-6 sm:h-6" />
                           </div>
-                          <p className="text-xs text-slate-500 font-bold uppercase tracking-widest flex items-center gap-2">
-                            <Calendar className="w-3.5 h-3.5 text-primary" /> {scan.event}
-                          </p>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 mb-1">
+                              <p className="font-black text-slate-900 text-sm truncate">{scan.user}</p>
+                              <span className={`text-[9px] px-2 py-0.5 rounded font-black uppercase shrink-0 ${
+                                scan.status === 'SUCCESS' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
+                                scan.status === 'ALREADY_USED' ? 'bg-amber-50 text-amber-700 border border-amber-200' :
+                                'bg-rose-50 text-rose-700 border border-rose-200'
+                              }`}>
+                                {scan.status || 'Verified'}
+                              </span>
+                              <span className="text-[9px] bg-teal-50 text-teal-800 border border-teal-200 px-2 py-0.5 rounded font-black shrink-0">
+                                Scanned By: {scan.scannedByName || 'Staff Validator'}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-500 font-bold uppercase tracking-widest flex items-center gap-1.5 truncate">
+                              <Calendar className="w-3.5 h-3.5 text-primary shrink-0" /> {scan.event}
+                              {scan.ticketIdentifier && (
+                                <span className="text-slate-400 font-mono text-[10px] ml-2">Pass: {scan.ticketIdentifier}</span>
+                              )}
+                            </p>
+                          </div>
                         </div>
-                        <div className="text-right">
-                          <p className="text-sm font-black text-slate-900">{new Date(scan.time).toLocaleTimeString()}</p>
-                          <p className="text-[10px] text-slate-400 font-black uppercase tracking-tighter">ID: {scan.id.slice(0, 8)}</p>
+                        <div className="flex items-center justify-between sm:justify-end gap-3 sm:text-right pl-16 sm:pl-0 border-t border-slate-100 sm:border-t-0 pt-2 sm:pt-0">
+                          <p className="text-[10px] text-slate-400 font-black uppercase tracking-tighter">ID: {scan.id?.slice(0, 8)}</p>
+                          <p className="text-xs sm:text-sm font-black text-slate-900">{new Date(scan.time).toLocaleTimeString()}</p>
                         </div>
                       </div>
                     ))}
@@ -1312,7 +1506,7 @@ const OrganizerDashboard = () => {
               </div>
               <div className="space-y-1.5">
                 <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Email</p>
-                <input type="email" placeholder="staff@example.com" value={newStaff.email} onChange={(e) => setNewStaff({ ...newStaff, email: e.target.value })} className="w-full bg-slate-50 border border-black/5 rounded-2xl p-4 outline-none focus:border-primary text-slate-900 font-bold transition-all placeholder:text-slate-300" />
+                <input type="email" placeholder="abc@gmail.com" value={newStaff.email} onChange={(e) => setNewStaff({ ...newStaff, email: e.target.value })} className="w-full bg-slate-50 border border-black/5 rounded-2xl p-4 outline-none focus:border-primary text-slate-900 font-bold transition-all placeholder:text-slate-300" />
               </div>
               <div className="space-y-1.5">
                 <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Mobile</p>
@@ -1376,7 +1570,7 @@ const OrganizerDashboard = () => {
                     </span>
                   ) : selectedViewEvent.isPaid || selectedViewEvent.isFree === false ? (
                     <span className="bg-slate-900 text-white px-3 py-1 rounded-lg text-[10px] font-black tracking-widest">
-                      Paid{selectedViewEvent.paymentMethod ? ` · ${selectedViewEvent.paymentMethod}` : ''}
+                      Paid{selectedViewEvent.paymentMethod ? ` · ${selectedViewEvent.paymentMethod === 'both' ? 'Both (Online & Offline)' : selectedViewEvent.paymentMethod}` : ''}
                     </span>
                   ) : selectedViewEvent.isFree ? (
                     <span className="bg-emerald-50 text-emerald-600 border border-emerald-200 px-3 py-1 rounded-lg text-[10px] font-black tracking-widest">
@@ -1403,7 +1597,7 @@ const OrganizerDashboard = () => {
                     <span className="text-slate-400 block font-bold">Entry Mode:</span>
                     <span className="font-black text-primary">
                       {selectedViewEvent.isPaid || selectedViewEvent.isFree === false
-                        ? `Paid${selectedViewEvent.paymentMethod ? ` (${selectedViewEvent.paymentMethod})` : ''}`
+                        ? `Paid${selectedViewEvent.paymentMethod ? ` (${selectedViewEvent.paymentMethod === 'both' ? 'Online & Offline' : selectedViewEvent.paymentMethod})` : ''}`
                         : 'Free Community Pass'}
                     </span>
                   </div>
@@ -1514,7 +1708,7 @@ const OrganizerDashboard = () => {
       {/* Edit Event Modal */}
       {editingEvent && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[9999] flex items-center justify-center p-4 overflow-y-auto">
-          <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="bg-white max-w-4xl w-full p-8 rounded-[3rem] shadow-2xl my-8 relative">
+          <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="bg-white max-w-4xl w-full p-5 sm:p-8 rounded-2xl sm:rounded-[3rem] shadow-2xl my-auto relative max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-6">
               <h3 className="text-2xl font-black text-slate-900 tracking-tight">Edit Event Configuration</h3>
               <button onClick={() => setEditingEvent(null)} className="text-slate-400 hover:text-slate-900 transition-colors">
@@ -1535,6 +1729,21 @@ const OrganizerDashboard = () => {
                   />
                 </div>
                 <div className="space-y-1.5">
+                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Event Category</label>
+                  <select
+                    value={editingEvent.category || 'Other'}
+                    onChange={(e) => setEditingEvent({ ...editingEvent, category: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 outline-none focus:bg-white focus:border-primary text-slate-900 font-bold transition-all text-sm shadow-xs cursor-pointer"
+                  >
+                    {['Religious', 'Cultural', 'Music', 'Sports', 'Education', 'Business', 'Community', 'Other'].map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="space-y-1.5">
                   <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Date & Time</label>
                   <input
                     type="datetime-local"
@@ -1544,11 +1753,8 @@ const OrganizerDashboard = () => {
                     className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 outline-none focus:bg-white focus:border-primary text-slate-900 font-bold transition-all text-sm shadow-xs"
                   />
                 </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="space-y-1.5 md:col-span-2">
-                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Venue Location</label>
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Venue Name</label>
                   <input
                     type="text"
                     required
@@ -1573,6 +1779,49 @@ const OrganizerDashboard = () => {
                       <input type="file" accept="image/*" onChange={handleEditBannerUpload} className="hidden" />
                     </label>
                   </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Address</label>
+                  <input
+                    type="text"
+                    placeholder="Full Address"
+                    value={editingEvent.address || ''}
+                    onChange={(e) => setEditingEvent({ ...editingEvent, address: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-2.5 outline-none focus:bg-white focus:border-primary text-slate-900 font-bold transition-all text-xs shadow-xs"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">City</label>
+                  <input
+                    type="text"
+                    placeholder="City"
+                    value={editingEvent.city || ''}
+                    onChange={(e) => setEditingEvent({ ...editingEvent, city: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-2.5 outline-none focus:bg-white focus:border-primary text-slate-900 font-bold transition-all text-xs shadow-xs"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">State</label>
+                  <input
+                    type="text"
+                    placeholder="State"
+                    value={editingEvent.state || ''}
+                    onChange={(e) => setEditingEvent({ ...editingEvent, state: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-2.5 outline-none focus:bg-white focus:border-primary text-slate-900 font-bold transition-all text-xs shadow-xs"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Pincode</label>
+                  <input
+                    type="text"
+                    placeholder="Pincode"
+                    value={editingEvent.pincode || ''}
+                    onChange={(e) => setEditingEvent({ ...editingEvent, pincode: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-2.5 outline-none focus:bg-white focus:border-primary text-slate-900 font-bold transition-all text-xs shadow-xs"
+                  />
                 </div>
               </div>
 
@@ -1646,17 +1895,18 @@ const OrganizerDashboard = () => {
                 <div className="space-y-1.5 max-w-md">
                   <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Payment method</label>
                   <select
-                    value={editingEvent.paymentMethod === 'offline' ? 'offline' : 'online'}
+                    value={editingEvent.paymentMethod || 'online'}
                     onChange={(e) =>
                       setEditingEvent({
                         ...editingEvent,
-                        paymentMethod: e.target.value as 'online' | 'offline'
+                        paymentMethod: e.target.value as 'online' | 'offline' | 'both'
                       })
                     }
                     className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 outline-none focus:bg-white focus:border-primary text-slate-900 font-bold transition-all text-sm cursor-pointer shadow-xs"
                   >
-                    <option value="online" className="bg-white text-slate-900 font-medium">Online</option>
-                    <option value="offline" className="bg-white text-slate-900 font-medium">Offline</option>
+                    <option value="online" className="bg-white text-slate-900 font-medium">Online Payment (Razorpay)</option>
+                    <option value="offline" className="bg-white text-slate-900 font-medium">Offline Payment at Gate</option>
+                    <option value="both" className="bg-white text-slate-900 font-medium">Both (Online &amp; Offline at Gate)</option>
                   </select>
                 </div>
               )}
@@ -1730,8 +1980,8 @@ const OrganizerDashboard = () => {
 
       {/* Delete Event Modal */}
       {eventToDelete && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[9999] flex items-center justify-center p-4">
-          <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="bg-white max-w-md w-full p-8 rounded-[2.5rem] shadow-2xl text-center relative overflow-hidden">
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[9999] flex items-center justify-center p-4 overflow-y-auto">
+          <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="bg-white max-w-md w-full p-6 sm:p-8 rounded-2xl sm:rounded-[2.5rem] shadow-2xl text-center relative overflow-hidden my-auto max-h-[90vh] overflow-y-auto">
             <div className="w-16 h-16 bg-red-50 text-red-500 rounded-full flex items-center justify-center mx-auto mb-6">
               <Trash2 className="w-8 h-8" />
             </div>
@@ -1761,8 +2011,8 @@ const OrganizerDashboard = () => {
 
       {/* Edit Staff Modal */}
       {editingStaff && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[9999] flex items-center justify-center p-4">
-          <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="bg-white max-w-md w-full p-8 rounded-[2.5rem] shadow-2xl relative">
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[9999] flex items-center justify-center p-4 overflow-y-auto">
+          <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="bg-white max-w-md w-full p-6 sm:p-8 rounded-2xl sm:rounded-[2.5rem] shadow-2xl relative my-auto max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-6">
               <h3 className="text-xl font-black text-slate-900">Edit Staff Profile</h3>
               <button onClick={() => setEditingStaff(null)} className="text-slate-400 hover:text-slate-900 transition-colors">
@@ -1804,8 +2054,8 @@ const OrganizerDashboard = () => {
 
       {/* Delete Staff Modal */}
       {staffToDelete && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[9999] flex items-center justify-center p-4">
-          <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="bg-white max-w-md w-full p-8 rounded-[2.5rem] shadow-2xl text-center relative overflow-hidden">
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[9999] flex items-center justify-center p-4 overflow-y-auto">
+          <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="bg-white max-w-md w-full p-6 sm:p-8 rounded-2xl sm:rounded-[2.5rem] shadow-2xl text-center relative overflow-hidden my-auto max-h-[90vh] overflow-y-auto">
             <div className="w-16 h-16 bg-red-50 text-red-500 rounded-full flex items-center justify-center mx-auto mb-6">
               <Trash2 className="w-8 h-8" />
             </div>
@@ -1825,8 +2075,8 @@ const OrganizerDashboard = () => {
 
       {/* View Staff Details Modal */}
       {selectedViewStaff && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[9999] flex items-center justify-center p-4">
-          <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="bg-white max-w-md w-full p-8 rounded-[2.5rem] shadow-2xl relative overflow-hidden">
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[9999] flex items-center justify-center p-4 overflow-y-auto">
+          <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="bg-white max-w-md w-full p-6 sm:p-8 rounded-2xl sm:rounded-[2.5rem] shadow-2xl relative overflow-hidden my-auto max-h-[90vh] overflow-y-auto">
             <div className="absolute top-0 left-0 right-0 h-2 bg-primary"></div>
             <div className="flex justify-between items-start mb-6">
               <div className="flex items-center gap-3">
@@ -1876,8 +2126,8 @@ const OrganizerDashboard = () => {
 
       {/* Edit Personal Profile Modal */}
       {showEditProfile && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-md z-[9999] flex items-center justify-center p-4">
-          <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="bg-white max-w-md w-full p-10 rounded-[3rem] shadow-2xl relative">
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-md z-[9999] flex items-center justify-center p-4 overflow-y-auto">
+          <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="bg-white max-w-md w-full p-6 sm:p-10 rounded-2xl sm:rounded-[3rem] shadow-2xl relative my-auto max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-6">
               <h3 className="text-2xl font-black text-slate-900 tracking-tight">Edit Profile</h3>
               <button onClick={() => setShowEditProfile(false)} className="text-slate-400 hover:text-slate-900 transition-colors">
@@ -1917,92 +2167,7 @@ const OrganizerDashboard = () => {
         </div>
       )}
 
-      {/* Wallet Coin Top-Up Modal via Gateway */}
-      {showRechargeModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[9999] flex items-center justify-center p-4">
-          <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="bg-white max-w-md w-full p-8 rounded-[2.5rem] shadow-2xl relative overflow-hidden">
-            <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-amber-400 via-primary to-emerald-500" />
-            <div className="flex justify-between items-center mb-6">
-              <div className="flex items-center gap-2">
-                <span className="text-xl">🪙</span>
-                <h3 className="text-xl font-black text-slate-900">Top-Up Wallet Coins</h3>
-              </div>
-              <button onClick={() => setShowRechargeModal(false)} className="text-slate-400 hover:text-slate-900 transition-colors p-1 rounded-full hover:bg-slate-50">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <p className="text-xs text-slate-500 font-medium leading-relaxed mb-6">
-              Recharging your wallet deposits instant credits allowing seamless pass verification and new event wizard publication pipelines.
-            </p>
-
-            <form onSubmit={handleRechargeWallet} className="space-y-5">
-              <div className="space-y-2">
-                <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">Select or Input Coin Quantity</label>
-                <div className="grid grid-cols-3 gap-2 mb-3">
-                  {[50, 100, 500].map((preset) => (
-                    <button
-                      type="button"
-                      key={preset}
-                      onClick={() => setRechargeCoinsAmount(preset)}
-                      className={`py-2.5 rounded-xl text-xs font-black transition-all border ${
-                        rechargeCoinsAmount === preset
-                          ? 'bg-primary text-white border-primary shadow-md shadow-primary/20'
-                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      {preset} Coins
-                    </button>
-                  ))}
-                </div>
-
-                <div className="relative">
-                  <input
-                    type="number"
-                    min="1"
-                    max="10000"
-                    value={rechargeCoinsAmount}
-                    onChange={(e) => setRechargeCoinsAmount(Number(e.target.value))}
-                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-primary rounded-xl py-3 px-4 font-black text-slate-900 text-sm outline-none transition-all text-center shadow-xs"
-                    placeholder="Custom amount"
-                    required
-                  />
-                  <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">Coins</span>
-                </div>
-              </div>
-
-              <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100 space-y-1.5">
-                <div className="flex justify-between text-xs">
-                  <span className="text-slate-500 font-bold">Base Unit Price</span>
-                  <span className="text-slate-800 font-black">₹10.00</span>
-                </div>
-                <div className="flex justify-between text-xs pt-1 border-t border-slate-200/60">
-                  <span className="text-slate-500 font-bold">Estimated Cost</span>
-                  <span className="text-primary font-black">₹{(rechargeCoinsAmount * 10).toLocaleString('en-IN')}.00</span>
-                </div>
-              </div>
-
-              <div className="flex gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowRechargeModal(false)}
-                  className="flex-1 py-3 text-xs font-black text-slate-400 hover:text-slate-600 transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={rechargingWallet}
-                  className="flex-1 bg-emerald-500 hover:bg-emerald-600 text-white py-3 rounded-xl text-xs font-black flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition-all cursor-pointer"
-                >
-                  {rechargingWallet ? <Loader2 className="w-4 h-4 animate-spin" /> : "Authorize Payment"}
-                </button>
-              </div>
-            </form>
-          </motion.div>
-        </div>
-      )}
-    </div>
+          </div>
   );
 };
 

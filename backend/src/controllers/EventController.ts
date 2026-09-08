@@ -3,22 +3,117 @@ import EventModel from '../models/Event';
 import Registration from '../models/Registration';
 import User from '../models/User';
 
+// Helper to parse time strings like "19:00" or "07:00 PM" into minutes from midnight
+function parseTimeString(timeStr?: string): number | null {
+  if (!timeStr || typeof timeStr !== 'string') return null;
+  const trimmed = timeStr.trim();
+  const match = trimmed.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+  if (!match) return null;
+  let hours = parseInt(match[1], 10);
+  const minutes = parseInt(match[2], 10);
+  const modifier = match[3]?.toUpperCase();
+  if (modifier === 'PM' && hours < 12) hours += 12;
+  if (modifier === 'AM' && hours === 12) hours = 0;
+  return hours * 60 + minutes;
+}
+
 export const createEvent = async (req: Request, res: Response) => {
   try {
     const {
       title,
+      category,
       description,
       bannerUrl,
       venue,
+      address,
+      city,
+      state,
+      pincode,
+      mapLocation,
+      startDate,
+      startTime,
+      endTime,
       dateTime,
       capacity,
       isFree,
       isPaid,
       paymentMethod,
+      publishingStatus,
+      scheduledPublishTime,
       tickets,
-      passUserLimit
+      passUserLimit,
+      organizerName,
+      organizerContact,
+      organizerEmail,
+      website,
+      socialMedia,
+      gallery,
+      ageRestriction,
+      parkingInfo,
+      accessibilityInfo,
+      foodBeverageInfo,
+      specialInstructions,
+      termsAndConditions,
+      cancellationPolicy,
+      refundPolicy
     } = req.body;
 
+    // 1. Validate required basic fields
+    if (!title || !title.trim()) {
+      return res.status(400).json({ message: 'Event title is required.' });
+    }
+
+    if (!description || !description.trim()) {
+      return res.status(400).json({ message: 'Event description is required.' });
+    }
+
+    if (!venue || !venue.trim()) {
+      return res.status(400).json({ message: 'Venue name is required.' });
+    }
+
+    // 2. Capacity validation
+    const numCapacity = Number(capacity);
+    if (!capacity || isNaN(numCapacity) || numCapacity <= 0) {
+      return res.status(400).json({ message: 'Event capacity must be greater than 0.' });
+    }
+
+    // 3. Date and Time resolution & validation
+    let resolvedDateTime: Date;
+    if (startDate) {
+      // Support YYYY-MM-DD or DD/MM/YYYY
+      let datePart = startDate.trim();
+      if (datePart.includes('/')) {
+        const parts = datePart.split('/');
+        if (parts.length === 3) {
+          // Check if format is DD/MM/YYYY
+          if (parts[2].length === 4) {
+            datePart = `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+          }
+        }
+      }
+      const startMins = parseTimeString(startTime);
+      const hours = startMins !== null ? Math.floor(startMins / 60) : 10;
+      const mins = startMins !== null ? startMins % 60 : 0;
+      resolvedDateTime = new Date(`${datePart}T${hours.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:00`);
+      if (isNaN(resolvedDateTime.getTime())) {
+        resolvedDateTime = dateTime ? new Date(dateTime) : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      }
+    } else if (dateTime) {
+      resolvedDateTime = new Date(dateTime);
+    } else {
+      resolvedDateTime = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    }
+
+    // Validate end time must be after start time
+    if (startTime && endTime) {
+      const sMins = parseTimeString(startTime);
+      const eMins = parseTimeString(endTime);
+      if (sMins !== null && eMins !== null && eMins <= sMins) {
+        return res.status(400).json({ message: 'End time must be after start time.' });
+      }
+    }
+
+    // 4. Payment & Entry Type Resolution
     let resolvedIsPaid: boolean;
     if (typeof isPaid === 'boolean') {
       resolvedIsPaid = isPaid;
@@ -30,7 +125,7 @@ export const createEvent = async (req: Request, res: Response) => {
 
     const resolvedPaymentMethod =
       resolvedIsPaid &&
-      (paymentMethod === 'offline' || paymentMethod === 'online')
+      (paymentMethod === 'offline' || paymentMethod === 'online' || paymentMethod === 'both')
         ? paymentMethod
         : resolvedIsPaid
           ? 'online'
@@ -38,6 +133,75 @@ export const createEvent = async (req: Request, res: Response) => {
 
     const resolvedIsFree = !resolvedIsPaid;
 
+    // 5. Ticket Validation
+    const rawTickets = Array.isArray(tickets) ? tickets : [];
+    const safeTickets = rawTickets.map((t: any) => {
+      const priceVal = resolvedIsPaid ? Number(t.price || 0) : 0;
+      const limitVal = Number(t.limit ?? t.capacity ?? numCapacity);
+      return {
+        category: (t.category || t.name || 'General Admission').trim(),
+        price: isNaN(priceVal) ? 0 : priceVal,
+        limit: isNaN(limitVal) ? 0 : limitVal,
+        sold: Number(t.sold || 0),
+        maxPerUser: Number(t.maxPerUser || t.maxTicketsPerUser || 1),
+        saleStart: t.saleStart ? new Date(t.saleStart) : undefined,
+        saleEnd: t.saleEnd ? new Date(t.saleEnd) : undefined,
+        description: t.description || '',
+        isActive: t.isActive !== false && t.status !== 'inactive'
+      };
+    });
+
+    if (safeTickets.length === 0) {
+      safeTickets.push({
+        category: resolvedIsPaid ? 'General Admission' : 'General Entry',
+        price: 0,
+        limit: numCapacity,
+        sold: 0,
+        maxPerUser: 1,
+        saleStart: undefined,
+        saleEnd: undefined,
+        description: '',
+        isActive: true
+      });
+    }
+
+    // Strict validation: ticket price for paid events
+    if (resolvedIsPaid) {
+      for (const t of safeTickets) {
+        if (t.price === undefined || t.price === null || isNaN(t.price) || t.price < 0) {
+          return res.status(400).json({ message: 'Ticket price is required for paid events.' });
+        }
+      }
+    }
+
+    // Strict validation: sum of ticket limits must NOT exceed total event capacity
+    const allocatedTicketCapacity = safeTickets.reduce((sum, t) => sum + Number(t.limit || 0), 0);
+    if (allocatedTicketCapacity > numCapacity) {
+      return res.status(400).json({ message: 'Ticket capacity cannot exceed the total event capacity.' });
+    }
+
+    // 6. Publishing status resolution
+    const resolvedPubStatus = publishingStatus || (req.body.isPublished === false ? 'draft' : 'published');
+    let isPublished = false;
+    let resolvedScheduledTime: Date | undefined;
+
+    if (resolvedPubStatus === 'published') {
+      isPublished = true;
+    } else if (resolvedPubStatus === 'scheduled') {
+      if (!scheduledPublishTime) {
+        return res.status(400).json({ message: 'Invalid publish date.' });
+      }
+      resolvedScheduledTime = new Date(scheduledPublishTime);
+      if (isNaN(resolvedScheduledTime.getTime())) {
+        return res.status(400).json({ message: 'Invalid publish date.' });
+      }
+      isPublished = false;
+    } else {
+      // draft
+      isPublished = false;
+    }
+
+    // 7. Organizer & Subscription verification
     let organizerId = (req as any).user?.id || (req as any).user?._id;
     if (!organizerId) {
       const defaultOrg = await User.findOne({ role: 'ORGANIZER' });
@@ -47,38 +211,82 @@ export const createEvent = async (req: Request, res: Response) => {
       throw new Error('No compatible organizer profile ID found in authorization or database context.');
     }
 
-    // Verify Organizer Wallet Coins
     const organizerUser = await User.findById(organizerId);
-    if (!organizerUser || (organizerUser.walletCoins || 0) <= 0) {
+    if (!organizerUser) {
+      return res.status(404).json({ message: 'Organizer profile not found.' });
+    }
+
+    if (organizerUser.isActive === false) {
       return res.status(403).json({
-        message: 'Insufficient wallet balance. Please recharge your wallet with coins to enable event creation and management.'
+        message: 'Your organizer account is inactive. Please contact the administrator.'
       });
     }
 
-    // Secure smart fallbacks to bypass any empty string validation failures
-    const safeTitle = title?.trim() ? title : 'Surat Garba Night / Live Event';
-    const safeDescription = description?.trim() ? description : 'Join us for a spectacular evening of premium entertainment, networking, and cultural celebrations.';
-    const safeVenue = venue?.trim() ? venue : 'Grand Convention Center';
-    const safeDateTime = dateTime ? new Date(dateTime) : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-    const safeCapacity = capacity || (tickets || []).reduce((acc: number, t: any) => acc + Number(t.limit || 0), 0) || 500;
-    const safePassUserLimit = passUserLimit ? Number(passUserLimit) : 1;
+    if (organizerUser.subscription?.status && organizerUser.subscription.status !== 'ACTIVE') {
+      return res.status(403).json({
+        message: 'Your organizer subscription is not active. Please renew your subscription to create new events.'
+      });
+    }
+
+    if (organizerUser.subscription?.endDate && new Date(organizerUser.subscription.endDate) < new Date()) {
+      return res.status(403).json({
+        message: 'Your organizer subscription has expired. Please contact the administrator to renew.'
+      });
+    }
+
+    // Check Max Events limit for plan
+    const maxEvents = organizerUser.subscription?.maxEvents ?? 10;
+    const existingEventsCount = await EventModel.countDocuments({ organizerId });
+    if (existingEventsCount >= maxEvents) {
+      return res.status(400).json({
+        message: `You have reached the event creation limit (${maxEvents} events maximum) for your ${organizerUser.subscription?.plan || 'Starter'} plan. Please upgrade your subscription.`
+      });
+    }
+
+    const safePassUserLimit = Math.max(1, Number(passUserLimit || 1));
 
     const event = new EventModel({
-      title: safeTitle,
-      description: safeDescription,
+      title: title.trim(),
+      category: category || 'Other',
+      description: description.trim(),
       bannerUrl: bannerUrl || '',
-      venue: safeVenue,
-      dateTime: safeDateTime,
-      capacity: safeCapacity,
+      venue: venue.trim(),
+      address: address || '',
+      city: city || '',
+      state: state || '',
+      pincode: pincode || '',
+      mapLocation: mapLocation || '',
+      location: [venue, city, state].filter(Boolean).join(', '),
+      startDate: startDate || '',
+      startTime: startTime || '',
+      endTime: endTime || '',
+      dateTime: resolvedDateTime,
+      capacity: numCapacity,
       isFree: resolvedIsFree,
       isPaid: resolvedIsPaid,
       paymentMethod: resolvedPaymentMethod,
+      publishingStatus: resolvedPubStatus,
+      scheduledPublishTime: resolvedScheduledTime,
+      isPublished,
       organizerId,
+      organizerName: organizerName || organizerUser.name || '',
+      organizerContact: organizerContact || organizerUser.mobile || '',
+      organizerEmail: organizerEmail || organizerUser.email || '',
+      website: website || '',
+      socialMedia: socialMedia || '',
+      gallery: Array.isArray(gallery) ? gallery : [],
+      ageRestriction: ageRestriction || '',
+      parkingInfo: parkingInfo || '',
+      accessibilityInfo: accessibilityInfo || '',
+      foodBeverageInfo: foodBeverageInfo || '',
+      specialInstructions: specialInstructions || '',
+      termsAndConditions: termsAndConditions || '',
+      cancellationPolicy: cancellationPolicy || '',
+      refundPolicy: refundPolicy || '',
       passUserLimit: safePassUserLimit,
-      tickets: tickets || [],
+      tickets: safeTickets,
       registrationStart: new Date(),
-      registrationEnd: new Date(safeDateTime.getTime() + 30 * 24 * 60 * 60 * 1000),
-      isPublished: true
+      registrationEnd: new Date(resolvedDateTime.getTime() + 30 * 24 * 60 * 60 * 1000)
     });
 
     await event.save();
@@ -150,23 +358,77 @@ export const updateEvent = async (req: Request, res: Response) => {
       organizerId = defaultOrg?._id;
     }
 
-    // Verify Organizer Wallet Coins
+    // Verify Organizer Active Status & Subscription
     const organizerUser = await User.findById(organizerId);
-    if (!organizerUser || (organizerUser.walletCoins || 0) <= 0) {
+    if (!organizerUser || organizerUser.isActive === false) {
       return res.status(403).json({
-        message: 'Insufficient wallet balance. Please recharge your wallet with coins to enable event editing and CRUD operations.'
+        message: 'Your organizer account is inactive. Please contact the administrator.'
       });
+    }
+    if (organizerUser.subscription?.status && organizerUser.subscription.status !== 'ACTIVE') {
+      return res.status(403).json({
+        message: 'Your subscription is not active. Updates to events are currently locked.'
+      });
+    }
+
+    const existingEvent = await EventModel.findOne({ _id: id, organizerId });
+    if (!existingEvent) {
+      return res.status(404).json({ message: 'Event not found or unauthorized' });
     }
 
     const body = { ...req.body };
     delete body.totalRegistered;
     delete body.ticketsBreakdown;
 
-    if (body.passUserLimit) {
-      body.passUserLimit = Number(body.passUserLimit);
+    // Protect existing registrations against dangerous edits
+    const confirmedCount = await Registration.countDocuments({ eventId: id, status: 'CONFIRMED' });
+    if (body.capacity && Number(body.capacity) < confirmedCount) {
+      return res.status(400).json({
+        message: `Event capacity cannot be reduced below the number of confirmed registrations (${confirmedCount}).`
+      });
     }
 
-    const { isPaid, isFree, paymentMethod } = body;
+    // Ticket capacity validation
+    const targetCapacity = Number(body.capacity ?? existingEvent.capacity);
+    const targetTickets = body.tickets || existingEvent.tickets || [];
+    const totalTicketAllocation = targetTickets.reduce((acc: number, t: any) => acc + Number(t.limit || 0), 0);
+    if (totalTicketAllocation > targetCapacity) {
+      return res.status(400).json({
+        message: 'Ticket capacity cannot exceed the total event capacity.'
+      });
+    }
+
+    if (body.passUserLimit) {
+      body.passUserLimit = Math.max(1, Number(body.passUserLimit));
+    }
+
+    // Date/Time resolution if provided
+    if (body.startDate && body.startTime) {
+      let datePart = body.startDate.trim();
+      if (datePart.includes('/')) {
+        const parts = datePart.split('/');
+        if (parts.length === 3 && parts[2].length === 4) {
+          datePart = `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+        }
+      }
+      const startMins = parseTimeString(body.startTime);
+      const hours = startMins !== null ? Math.floor(startMins / 60) : 10;
+      const mins = startMins !== null ? startMins % 60 : 0;
+      const dt = new Date(`${datePart}T${hours.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:00`);
+      if (!isNaN(dt.getTime())) {
+        body.dateTime = dt;
+      }
+    }
+
+    if (body.startTime && body.endTime) {
+      const sMins = parseTimeString(body.startTime);
+      const eMins = parseTimeString(body.endTime);
+      if (sMins !== null && eMins !== null && eMins <= sMins) {
+        return res.status(400).json({ message: 'End time must be after start time.' });
+      }
+    }
+
+    const { isPaid, isFree, paymentMethod, publishingStatus } = body;
     let resolvedIsPaid: boolean | undefined;
     if (typeof isPaid === 'boolean') {
       resolvedIsPaid = isPaid;
@@ -178,11 +440,21 @@ export const updateEvent = async (req: Request, res: Response) => {
       body.isFree = !resolvedIsPaid;
       body.paymentMethod =
         resolvedIsPaid &&
-        (paymentMethod === 'offline' || paymentMethod === 'online')
+        (paymentMethod === 'offline' || paymentMethod === 'online' || paymentMethod === 'both')
           ? paymentMethod
           : resolvedIsPaid
             ? 'online'
             : undefined;
+    }
+
+    if (publishingStatus) {
+      if (publishingStatus === 'published') {
+        body.isPublished = true;
+      } else if (publishingStatus === 'draft') {
+        body.isPublished = false;
+      } else if (publishingStatus === 'scheduled') {
+        body.isPublished = false;
+      }
     }
 
     const updatedEvent = await EventModel.findOneAndUpdate(
@@ -190,10 +462,6 @@ export const updateEvent = async (req: Request, res: Response) => {
       { $set: body },
       { new: true }
     );
-
-    if (!updatedEvent) {
-      return res.status(404).json({ message: 'Event not found or unauthorized' });
-    }
 
     res.json({ message: 'Event updated successfully', event: updatedEvent });
   } catch (error: any) {
@@ -211,11 +479,11 @@ export const deleteEvent = async (req: Request, res: Response) => {
       organizerId = defaultOrg?._id;
     }
 
-    // Verify Organizer Wallet Coins
+    // Verify Organizer Active Status
     const organizerUser = await User.findById(organizerId);
-    if (!organizerUser || (organizerUser.walletCoins || 0) <= 0) {
+    if (!organizerUser || organizerUser.isActive === false) {
       return res.status(403).json({
-        message: 'Insufficient wallet balance. Please recharge your wallet with coins to enable event deletion and CRUD operations.'
+        message: 'Your organizer account is inactive. Please contact the administrator.'
       });
     }
 
@@ -362,32 +630,7 @@ export const exportRegistrationsToCSV = async (req: Request, res: Response) => {
 };
 
 export const rechargeWalletCoins = async (req: Request, res: Response) => {
-  try {
-    const { coins } = req.body;
-    const addedCoins = Number(coins) || 100;
-
-    let organizerId = (req as any).user?.id || (req as any).user?._id;
-    if (!organizerId) {
-      const defaultOrg = await User.findOne({ role: 'ORGANIZER' });
-      organizerId = defaultOrg?._id;
-    }
-    if (!organizerId) {
-      return res.status(401).json({ message: 'Unauthorized' });
-    }
-
-    const updatedUser = await User.findByIdAndUpdate(
-      organizerId,
-      { $inc: { walletCoins: addedCoins } },
-      { new: true }
-    ).select('-password');
-
-    res.json({
-      message: `Successfully added ${addedCoins} coins to your wallet!`,
-      walletCoins: updatedUser?.walletCoins || addedCoins,
-      user: updatedUser
-    });
-  } catch (error) {
-    console.error('Error recharging wallet:', error);
-    res.status(500).json({ message: 'Failed to recharge wallet' });
-  }
+  return res.status(410).json({
+    message: 'The wallet top-up system has been removed. Organizer accounts and quotas are now managed via the subscription system.'
+  });
 };

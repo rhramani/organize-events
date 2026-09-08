@@ -9,7 +9,9 @@ import {
   Ticket, 
   Sparkles,
   ShieldCheck, 
-  Loader2 
+  Loader2,
+  CreditCard,
+  Building
 } from 'lucide-react';
 import axios from 'axios';
 import toast from 'react-hot-toast';
@@ -56,8 +58,8 @@ interface RegistrationFormProps {
   eventTickets?: any[];
   eventDate?: string;
   eventVenue?: string;
-  /** online: Razorpay for priced tiers when shown; offline: never Razorpay */
-  eventPaymentMethod?: 'online' | 'offline';
+  /** online: Razorpay for priced tiers when shown; offline: never Razorpay; both: attendee selects */
+  eventPaymentMethod?: 'online' | 'offline' | 'both';
   /** When false, only free (₹0) tiers are shown; paid tiers are hidden */
   eventIsPaid?: boolean;
   /** Number of users permitted under a single pass tier subscription */
@@ -141,13 +143,22 @@ const RegistrationForm = ({
     signature: string;
   } | null>(null);
 
+  const [selectedPaymentMode, setSelectedPaymentMode] = useState<'online' | 'offline'>('online');
+
   const selectedTicket = categories.find(t => t.id === formData.ticketType) || categories[0];
   const selectedRemaining = Number(selectedTicket?.limit || 100) - Number(selectedTicket?.sold || 0);
   const isSelectedSoldOut = selectedRemaining <= 0;
 
-  /** Per selected tier: FREE (price 0) skips checkout; paid tiers use Razorpay when event collects online */
-  const showPaymentStep =
-    eventPaymentMethod === 'online' && Number(selectedTicket?.price || 0) > 0;
+  const isPaidTicket = Number(selectedTicket?.price || 0) > 0;
+  const effectivePaymentMode =
+    eventPaymentMethod === 'offline'
+      ? 'offline'
+      : eventPaymentMethod === 'both'
+        ? selectedPaymentMode
+        : 'online';
+
+  /** Per selected tier: FREE (price 0) skips checkout; paid tiers use Razorpay when event or attendee collects online */
+  const showPaymentStep = isPaidTicket && effectivePaymentMode === 'online';
 
   const triggerSendOtp = async () => {
     setLoading(true);
@@ -165,8 +176,6 @@ const RegistrationForm = ({
       setStep(3);
     } catch (error: any) {
       toast.error(error.response?.data?.message || 'Error triggering OTP dispatch');
-      // Fallback progression to ensure live demo reviews remain unblocked
-      setStep(3);
     } finally {
       setLoading(false);
     }
@@ -205,25 +214,13 @@ const RegistrationForm = ({
         ticketType: formData.ticketType
       });
 
-      // Graceful frontend demonstration interceptor for mock/test credentials
-      if (data.orderId.startsWith('order_mock_')) {
-        toast.success('Simulated Test Payment Approved Successfully!');
-        setRazorpayDetails({
-          orderId: data.orderId,
-          paymentId: `pay_mock_${Date.now()}`,
-          signature: 'demo_signature'
-        });
-        void triggerSendOtp();
-        return;
-      }
-
       const RazorpayCtor = (window as unknown as { Razorpay: new (opts: Record<string, unknown>) => { open: () => void; on: (ev: string, fn: (e: unknown) => void) => void } }).Razorpay;
 
       const options = {
         key: data.keyId,
         amount: data.amount,
         currency: data.currency || 'INR',
-        name: 'EventPass',
+        name: 'Eventora',
         description: `${eventTitle} — ${selectedTicket.name}`,
         order_id: data.orderId,
         handler: (response: {
@@ -292,6 +289,7 @@ const RegistrationForm = ({
         ...formData,
         eventId,
         otp: finalOtp,
+        paymentMode: effectivePaymentMode,
         accompanyingUsers: accompanyingUsers.filter(u => u.trim() !== ''),
         ...(razorpayDetails
           ? {
@@ -337,6 +335,17 @@ const RegistrationForm = ({
             bannerUrl: eventBanner
           }} 
         />
+        {effectivePaymentMode === 'offline' && isPaidTicket && (
+          <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl flex items-center gap-3 text-amber-900 text-xs">
+            <Building className="w-5 h-5 text-amber-600 shrink-0" />
+            <div>
+              <p className="font-bold">Offline Payment at Gate</p>
+              <p className="text-amber-700 text-[11px] mt-0.5">
+                Please pay ₹{selectedTicket.price} in cash or via POS at the event entrance gate when presenting this pass.
+              </p>
+            </div>
+          </div>
+        )}
         <div className="grid grid-cols-1 gap-4">
           <button 
             onClick={handleDownloadQR}
@@ -355,28 +364,28 @@ const RegistrationForm = ({
 
   return (
     <div className="max-w-xl mx-auto">
-      <div className="bg-white border border-black/5 p-8 md:p-10 rounded-[2.5rem] shadow-xl shadow-black/[0.02]">
+      <div className="bg-white border border-black/5 p-5 sm:p-8 md:p-10 rounded-2xl sm:rounded-[2.5rem] shadow-xl shadow-black/[0.02]">
         
         {/* Step Progress Bar */}
-        <div className="flex items-center justify-between gap-2 mb-10">
-          <div className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${currentVisualStep >= 1 ? 'bg-primary/10 text-primary' : 'bg-slate-50 text-slate-400'}`}>
-             <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${currentVisualStep >= 1 ? 'bg-primary text-white' : 'bg-slate-200'}`}>1</span>
+        <div className="flex items-center justify-between gap-1.5 sm:gap-2 mb-8 sm:mb-10">
+          <div className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all ${currentVisualStep >= 1 ? 'bg-primary/10 text-primary' : 'bg-slate-50 text-slate-400'}`}>
+             <span className={`w-4 h-4 sm:w-5 sm:h-5 rounded-full flex items-center justify-center text-[9px] sm:text-[10px] ${currentVisualStep >= 1 ? 'bg-primary text-white' : 'bg-slate-200'}`}>1</span>
              Details
           </div>
           <div className="h-0.5 flex-1 bg-slate-100" />
           
           {showPaymentStep && (
             <>
-              <div className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${currentVisualStep >= 2 ? 'bg-primary/10 text-primary' : 'bg-slate-50 text-slate-400'}`}>
-                 <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${currentVisualStep >= 2 ? 'bg-primary text-white' : 'bg-slate-200'}`}>2</span>
+              <div className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all ${currentVisualStep >= 2 ? 'bg-primary/10 text-primary' : 'bg-slate-50 text-slate-400'}`}>
+                 <span className={`w-4 h-4 sm:w-5 sm:h-5 rounded-full flex items-center justify-center text-[9px] sm:text-[10px] ${currentVisualStep >= 2 ? 'bg-primary text-white' : 'bg-slate-200'}`}>2</span>
                  Payment
               </div>
               <div className="h-0.5 flex-1 bg-slate-100" />
             </>
           )}
 
-          <div className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${currentVisualStep >= (showPaymentStep ? 3 : 2) ? 'bg-primary/10 text-primary' : 'bg-slate-50 text-slate-400'}`}>
-             <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${currentVisualStep >= (showPaymentStep ? 3 : 2) ? 'bg-primary text-white' : 'bg-slate-200'}`}>
+          <div className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all ${currentVisualStep >= (showPaymentStep ? 3 : 2) ? 'bg-primary/10 text-primary' : 'bg-slate-50 text-slate-400'}`}>
+             <span className={`w-4 h-4 sm:w-5 sm:h-5 rounded-full flex items-center justify-center text-[9px] sm:text-[10px] ${currentVisualStep >= (showPaymentStep ? 3 : 2) ? 'bg-primary text-white' : 'bg-slate-200'}`}>
                {showPaymentStep ? 3 : 2}
              </span>
              Verification
@@ -393,9 +402,9 @@ const RegistrationForm = ({
               onSubmit={handleSubmitInfo} 
               className="space-y-6"
             >
-              <div className="mb-8">
-                 <h2 className="text-3xl font-black text-slate-900 mb-2">Registration</h2>
-                 <p className="text-slate-500 text-sm font-medium">Please select a pass and enter attendee details.</p>
+              <div className="mb-6 sm:mb-8">
+                 <h2 className="text-2xl sm:text-3xl font-black text-slate-900 mb-1.5 sm:mb-2">Registration</h2>
+                 <p className="text-slate-500 text-xs sm:text-sm font-medium">Please select a pass and enter attendee details.</p>
               </div>
 
               {/* Ticket Selection Radio Cards */}
@@ -425,35 +434,37 @@ const RegistrationForm = ({
                               : 'border-black/5 hover:border-slate-200 bg-slate-50/50 cursor-pointer'
                         }`}
                       >
-                        <div className="flex items-start gap-3">
-                           <div className={`w-5 h-5 rounded-full border-2 mt-0.5 flex items-center justify-center shrink-0 ${
-                             isSoldOut ? 'border-slate-200 bg-slate-100' : formData.ticketType === t.id ? 'border-primary bg-primary' : 'border-slate-300'
-                           }`}>
-                             {formData.ticketType === t.id && !isSoldOut && <div className="w-2 h-2 bg-white rounded-full" />}
-                           </div>
-                           <div className="space-y-1">
-                             <div className="flex items-center gap-2 flex-wrap">
-                               <p title={t.name} className={`font-bold line-clamp-1 ${isSoldOut ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
-                                 {t.name}
-                               </p>
-                               {(t.id === 'VIP' || t.price > 1000) && !isSoldOut && <Sparkles className="w-3.5 h-3.5 text-amber-500 fill-amber-500 shrink-0" />}
-                               
-                               {/* Sold Out or Few Remaining Badges */}
-                               {isSoldOut ? (
-                                 <span className="bg-red-50 text-red-600 font-black text-[9px] px-2 py-0.5 rounded uppercase tracking-widest border border-red-100">Sold Out</span>
-                               ) : isFewLeft ? (
-                                 <span className="bg-amber-50 text-amber-600 font-black text-[9px] px-2 py-0.5 rounded tracking-wide border border-amber-200 animate-pulse">
-                                   🔥 Only {remaining} left!
-                                 </span>
-                               ) : null}
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="flex items-start gap-3">
+                             <div className={`w-5 h-5 rounded-full border-2 mt-0.5 flex items-center justify-center shrink-0 ${
+                               isSoldOut ? 'border-slate-200 bg-slate-100' : formData.ticketType === t.id ? 'border-primary bg-primary' : 'border-slate-300'
+                             }`}>
+                               {formData.ticketType === t.id && !isSoldOut && <div className="w-2 h-2 bg-white rounded-full" />}
                              </div>
-                             <p title={t.desc} className="text-xs text-slate-500 font-medium line-clamp-2">{t.desc}</p>
-                           </div>
-                        </div>
-                        <div className="text-right shrink-0 self-center pl-2">
-                           <p className={`text-lg font-black ${isSoldOut ? 'text-slate-400' : 'text-slate-900'}`}>
-                             {Number(t.price) === 0 ? 'FREE' : `₹${t.price}`}
-                           </p>
+                             <div className="space-y-1">
+                               <div className="flex items-center gap-2 flex-wrap">
+                                 <p title={t.name} className={`font-bold text-sm sm:text-base ${isSoldOut ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
+                                   {t.name}
+                                 </p>
+                                 {(t.id === 'VIP' || t.price > 1000) && !isSoldOut && <Sparkles className="w-3.5 h-3.5 text-amber-500 fill-amber-500 shrink-0" />}
+                                 
+                                 {/* Sold Out or Few Remaining Badges */}
+                                 {isSoldOut ? (
+                                   <span className="bg-red-50 text-red-600 font-black text-[9px] px-2 py-0.5 rounded uppercase tracking-widest border border-red-100">Sold Out</span>
+                                 ) : isFewLeft ? (
+                                   <span className="bg-amber-50 text-amber-600 font-black text-[9px] px-2 py-0.5 rounded tracking-wide border border-amber-200 animate-pulse">
+                                     🔥 Only {remaining} left!
+                                   </span>
+                                 ) : null}
+                               </div>
+                               <p title={t.desc} className="text-xs text-slate-500 font-medium line-clamp-2">{t.desc}</p>
+                             </div>
+                          </div>
+                          <div className="text-left sm:text-right shrink-0 pl-8 sm:pl-2">
+                             <p className={`text-base sm:text-lg font-black ${isSoldOut ? 'text-slate-400' : 'text-slate-900'}`}>
+                               {Number(t.price) === 0 ? 'FREE' : `₹${t.price}`}
+                             </p>
+                          </div>
                         </div>
                       </div>
                     );
@@ -530,7 +541,7 @@ const RegistrationForm = ({
                         <input 
                           type="text"
                           placeholder={`Accompanying Guest ${gIdx + 1} Name`}
-                          className="w-full bg-slate-50 border border-black/5 rounded-2xl py-3 pl-12 pr-4 focus:border-primary outline-none transition-all text-slate-900 font-medium text-xs placeholder:text-slate-400"
+                          className="w-full bg-slate-50 border border-black/5 rounded-2xl py-3 pl-12 pr-4 focus:border-primary outline-none transition-all text-slate-900 font-medium text-base sm:text-xs placeholder:text-slate-400"
                           value={guestName}
                           onChange={(e) => handleGuestChange(gIdx, e.target.value)}
                           required
@@ -540,6 +551,56 @@ const RegistrationForm = ({
                     <p className="text-[10px] text-slate-400 font-medium leading-relaxed">
                       All named accompanying users will be authorized for group entry under your shared master QR pass scan.
                     </p>
+                  </div>
+                )}
+
+                {/* When event offers BOTH Online & Offline and ticket price > 0, let attendee choose */}
+                {eventPaymentMethod === 'both' && isPaidTicket && (
+                  <div className="space-y-2 pt-3 border-t border-slate-100">
+                    <label className="text-[11px] font-black text-slate-700 uppercase tracking-wider block">
+                      Choose Payment Method
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div
+                        onClick={() => setSelectedPaymentMode('online')}
+                        className={`p-3.5 rounded-xl border-2 text-left cursor-pointer transition-all flex items-center gap-3 select-none ${
+                          selectedPaymentMode === 'online'
+                            ? 'border-primary bg-primary/5 shadow-xs'
+                            : 'border-slate-200 bg-white hover:border-slate-300'
+                        }`}
+                      >
+                        <div className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${selectedPaymentMode === 'online' ? 'border-primary' : 'border-slate-300'}`}>
+                          {selectedPaymentMode === 'online' && <div className="w-2 h-2 rounded-full bg-primary" />}
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                            <CreditCard className="w-3.5 h-3.5 text-primary" />
+                            Pay Online
+                          </div>
+                          <p className="text-[11px] text-slate-500 mt-0.5">UPI, Cards, Netbanking</p>
+                        </div>
+                      </div>
+
+                      <div
+                        onClick={() => setSelectedPaymentMode('offline')}
+                        className={`p-3.5 rounded-xl border-2 text-left cursor-pointer transition-all flex items-center gap-3 select-none ${
+                          selectedPaymentMode === 'offline'
+                            ? 'border-primary bg-primary/5 shadow-xs'
+                            : 'border-slate-200 bg-white hover:border-slate-300'
+                        }`}
+                      >
+                        <div className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${selectedPaymentMode === 'offline' ? 'border-primary' : 'border-slate-300'}`}>
+                          {selectedPaymentMode === 'offline' && <div className="w-2 h-2 rounded-full bg-primary" />}
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                            <Building className="w-3.5 h-3.5 text-amber-600" />
+                            Pay at Entry Gate
+                          </div>
+                          <p className="text-[11px] text-slate-500 mt-0.5">Cash / POS at venue</p>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
@@ -628,14 +689,14 @@ const RegistrationForm = ({
                  <p className="text-slate-500 font-medium text-sm">Enter the 6-digit code dispatched to <span className="text-primary font-bold">{formData.email}</span></p>
               </div>
               
-              <div className="flex justify-center gap-3">
+              <div className="flex justify-center gap-1.5 sm:gap-3">
                 {otpValues.map((val, i) => (
                   <input 
                     key={i}
                     id={`otp-input-${i}`}
                     type="text"
                     maxLength={1}
-                    className="w-12 h-16 bg-slate-50 border border-black/5 rounded-2xl text-center text-2xl font-black focus:border-primary outline-none transition-all text-slate-900"
+                    className="w-10 h-14 sm:w-12 sm:h-16 bg-slate-50 border border-black/5 rounded-xl sm:rounded-2xl text-center text-xl sm:text-2xl font-black focus:border-primary outline-none transition-all text-slate-900"
                     value={val}
                     onChange={(e) => handleOtpChange(i, e.target.value)} 
                   />

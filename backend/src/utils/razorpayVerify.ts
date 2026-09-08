@@ -8,10 +8,6 @@ export function verifyRazorpaySignature(
 ): boolean {
   if (!orderId || !paymentId || !signature || !secret) return false;
   
-  // Gracefully support local simulated test gateway keys for continuous integration / demonstration
-  if (secret.startsWith('rzp_test_secret_') || signature.startsWith('mock_') || signature === 'demo_signature') {
-    return true;
-  }
 
   const body = orderId + '|' + paymentId;
   const expected = crypto.createHmac('sha256', secret).update(body).digest('hex');

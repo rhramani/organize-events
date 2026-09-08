@@ -22,8 +22,6 @@ backend/dist/
 backend/build/
 
 # Environment variables (CRITICAL: Do not commit these)
-.env
-.env.local
 .env.development.local
 .env.test.local
 .env.production.local
@@ -40,7 +38,6 @@ backend/*.log
 frontend/*.log
 
 # IDE and Editors
-.vscode/
 .idea/
 *.swp
 *.swo
@@ -69,3 +66,4 @@ frontend/.vercel
 
 # Prisma (If used)
 backend/generated/
+config.bat

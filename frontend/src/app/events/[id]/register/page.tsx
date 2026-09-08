@@ -3,7 +3,8 @@ import React, { useEffect, useState, useMemo } from 'react';
 import RegistrationForm from '@/components/sections/RegistrationForm';
 import { useParams } from 'next/navigation';
 import { Toaster } from 'react-hot-toast';
-import { Loader2, Calendar, MapPin } from 'lucide-react';
+import { Loader2, Calendar, MapPin, AlertCircle } from 'lucide-react';
+import Link from 'next/link';
 
 const EventRegistrationPage = () => {
   const params = useParams();
@@ -69,7 +70,7 @@ const EventRegistrationPage = () => {
     return {
       tickets: t,
       eventIsPaid: Boolean(event?.isPaid ?? event?.isFree === false),
-      eventPaymentMethod: (event?.paymentMethod === 'offline' ? 'offline' : 'online') as 'online' | 'offline'
+      eventPaymentMethod: (event?.paymentMethod === 'offline' ? 'offline' : event?.paymentMethod === 'both' ? 'both' : 'online') as 'online' | 'offline' | 'both'
     };
   }, [event]);
 
@@ -84,55 +85,73 @@ const EventRegistrationPage = () => {
     );
   }
 
-  // Dynamic values or robust fallback
-  const title = event?.title || "Neon Night: Cyber Symphony";
-  const description = event?.description || "Join us for an unforgettable night of music, art, and immersive networking. Experience industry-leading keynotes and dynamic interactions.";
-  const dateTimeStr = event?.dateTime ? new Date(event.dateTime).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : "May 24, 2026 • 8:00 PM";
-  const venueStr = event?.venue || event?.location || "Global Arena, NYC";
-  const bannerUrl = event?.bannerUrl || "/concert.png";
+  if (!event) {
+    return (
+      <div className="min-h-screen pt-32 pb-20 px-6 flex items-center justify-center bg-slate-50">
+        <div className="text-center space-y-4 max-w-md mx-auto bg-white p-8 sm:p-10 rounded-[2.5rem] border border-black/5 shadow-sm">
+          <div className="w-16 h-16 bg-amber-50 text-amber-600 rounded-2xl flex items-center justify-center mx-auto border border-amber-100">
+            <AlertCircle className="w-8 h-8" />
+          </div>
+          <h2 className="text-2xl font-black text-slate-900">Event Not Found</h2>
+          <p className="text-sm text-slate-500 font-medium">The requested event could not be located or may have been removed.</p>
+          <div className="pt-2">
+            <Link href="/events" className="inline-block bg-primary text-white font-bold px-6 py-3.5 rounded-xl text-xs uppercase tracking-wider shadow-lg shadow-primary/20 hover:bg-primary-hover transition-all">
+              Browse Active Events
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const title = event.title;
+  const description = event.description || "No description provided for this event.";
+  const dateTimeStr = event.dateTime ? new Date(event.dateTime).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : "To be announced";
+  const venueStr = event.venue || event.location || "To be announced";
+  const bannerUrl = event.bannerUrl || "/concert.png";
 
   return (
-    <div className="min-h-screen pt-24 pb-20 px-6 bg-slate-50">
+    <div className="min-h-screen pt-20 sm:pt-24 pb-16 px-4 sm:px-6 bg-slate-50">
       <Toaster position="top-right" />
       
       {/* Background Decor */}
-      <div className="fixed top-0 right-0 w-[500px] h-[500px] bg-primary/5 rounded-full blur-[120px] -z-10" />
+      <div className="fixed top-0 right-0 w-[500px] h-[500px] bg-primary/5 rounded-full blur-[120px] -z-10 pointer-events-none" />
       
-      <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-12 items-start">
+      <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12 items-start">
         
         {/* Left Side: Event Info */}
-        <div className="space-y-8">
-          <div className="glass-card overflow-hidden border-black/5 shadow-sm">
-            <div className="h-64 bg-slate-100 relative">
+        <div className="space-y-6 sm:space-y-8">
+          <div className="glass-card overflow-hidden border-black/5 shadow-sm rounded-2xl sm:rounded-[2.5rem]">
+            <div className="h-48 sm:h-64 bg-slate-100 relative">
                <img src={bannerUrl} className="absolute inset-0 w-full h-full object-cover" alt="Event Banner" />
                <div className="absolute inset-0 bg-gradient-to-t from-slate-900/60 to-transparent z-10" />
             </div>
-            <div className="p-10 space-y-8">
+            <div className="p-6 sm:p-10 space-y-6 sm:space-y-8">
               <div>
-                <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] mb-4">About the Event</h3>
-                <p title={description} className="text-slate-500 leading-relaxed font-medium whitespace-pre-line">
+                <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] mb-3">About the Event</h3>
+                <p title={description} className="text-slate-500 leading-relaxed font-medium whitespace-pre-line text-sm sm:text-base">
                   {description}
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-8 pt-8 border-t border-slate-50">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-8 pt-6 sm:pt-8 border-t border-slate-100">
                 <div>
-                  <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] mb-2 flex items-center gap-1.5">
+                  <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] mb-1.5 flex items-center gap-1.5">
                     <Calendar className="w-3.5 h-3.5 text-primary" /> Date & Time
                   </h3>
                   <p className="font-bold text-slate-900 text-sm">{dateTimeStr}</p>
                 </div>
                 <div>
-                  <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] mb-2 flex items-center gap-1.5">
+                  <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] mb-1.5 flex items-center gap-1.5">
                     <MapPin className="w-3.5 h-3.5 text-primary" /> Location
                   </h3>
-                  <p title={venueStr} className="font-bold text-slate-900 text-sm line-clamp-1">{venueStr}</p>
+                  <p title={venueStr} className="font-bold text-slate-900 text-sm">{venueStr}</p>
                 </div>
               </div>
             </div>
           </div>
 
-          <div className="glass-card p-10 border-black/5 shadow-sm">
+          <div className="glass-card p-6 sm:p-10 border-black/5 shadow-sm rounded-2xl sm:rounded-[2.5rem]">
             <h3 className="font-black text-slate-900 mb-6 flex items-center gap-2">
                <span className="w-1.5 h-6 bg-primary rounded-full" />
                Registration Policy

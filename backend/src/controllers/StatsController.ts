@@ -7,6 +7,7 @@ import ScanLog from '../models/ScanLog';
 export const getAdminStats = async (req: Request, res: Response) => {
   try {
     const totalOrganizers = await User.countDocuments({ role: 'ORGANIZER' });
+    const pendingOrganizers = await User.countDocuments({ role: 'ORGANIZER', status: 'PENDING' });
     const activeEvents = await EventModel.countDocuments({ isPublished: true });
     const totalRegistrations = await Registration.countDocuments({ status: 'CONFIRMED' });
     const attendedRegistrations = await Registration.countDocuments({ hasEntered: true });
@@ -38,16 +39,11 @@ export const getAdminStats = async (req: Request, res: Response) => {
 
     res.json({
       totalOrganizers,
+      pendingOrganizers,
       activeEvents,
       totalRegistrations,
       validationRate: `${validationRate}%`,
-      trends: chartData.length > 0 ? chartData : [
-        { name: '18:00', value: 0 },
-        { name: '19:00', value: 0 },
-        { name: '20:00', value: 0 },
-        { name: '21:00', value: 0 },
-        { name: '22:00', value: 0 },
-      ]
+      trends: chartData
     });
   } catch (error) {
     console.error('Stats error:', error);
@@ -111,8 +107,8 @@ export const getGlobalStats = async (req: Request, res: Response) => {
       totalEvents,
       totalUsers,
       totalRegistrations,
-      entrancesToday: entrancesToday > 0 ? entrancesToday : 840,
-      sponsors: ['Microsoft', 'Google', 'Amazon', 'Spotify', 'Nvidia', 'Meta'],
+      entrancesToday,
+      sponsors: [],
       features: [
         { title: "Smart Gate Tracking", desc: "Monitor entry flow across multiple entrances in real-time with zero latency." },
         { title: "Secure Passports", desc: "Signed JWT-based QR codes prevent fraud and duplicate entries effortlessly." },
@@ -131,28 +127,92 @@ export const getGlobalStats = async (req: Request, res: Response) => {
 
 export const getStaffScans = async (req: Request, res: Response) => {
   try {
-    const staffId = (req as any).user?._id;
-    const query = staffId ? { staffId } : {};
+    const user = (req as any).user;
+    const { organizerId, eventId, status, limit = 100 } = req.query;
+
+    const query: any = {};
+
+    // Strict Isolation by Role
+    if (user.role === 'STAFF') {
+      if (user.organizerId) {
+        query.organizerId = user.organizerId;
+      } else {
+        query.staffId = user._id;
+      }
+    } else if (user.role === 'ORGANIZER') {
+      query.organizerId = user._id || user.id;
+    } else if (user.role === 'ADMIN') {
+      if (organizerId && organizerId !== 'ALL') {
+        query.organizerId = organizerId;
+      }
+    }
+
+    if (eventId && eventId !== 'ALL') {
+      query.eventId = eventId;
+    }
+
+    if (status && status !== 'ALL') {
+      query.status = status;
+    }
+
     const scans = await ScanLog.find(query)
       .sort({ createdAt: -1 })
-      .limit(20)
+      .limit(Number(limit))
+      .populate('staffId', 'name email role')
+      .populate('organizerId', 'name email')
+      .populate('eventId', 'title venue location')
       .populate({
         path: 'registrationId',
         populate: [
-          { path: 'userId', select: 'name' },
+          { path: 'userId', select: 'name email mobile' },
           { path: 'eventId', select: 'title' }
         ]
       });
 
-    res.json(scans.map(s => ({
-      id: (s.registrationId as any)?.registrationId || 'Unknown',
-      time: s.createdAt,
-      status: s.status === 'SUCCESS' ? 'Success' : (s.status === 'ALREADY_USED' ? 'Already Used' : 'Denied'),
-      user: (s.registrationId as any)?.userId?.name || 'Guest',
-      event: (s.registrationId as any)?.eventId?.title || 'Event'
-    })));
+    const formatted = scans.map(s => {
+      const reg = s.registrationId as any;
+      const staff = s.staffId as any;
+      const org = s.organizerId as any;
+      const evt = s.eventId as any;
+
+      const userName = s.attendeeName || reg?.userId?.name || 'Guest Attendee';
+      const eventTitle = evt?.title || reg?.eventId?.title || 'Event Pass';
+      const ticketId = s.ticketIdentifier || reg?.registrationId || '—';
+      const ticketType = reg?.ticketType || 'General Pass';
+      const staffName = s.scannedByName || staff?.name || 'Gate Validator';
+      const staffEmail = staff?.email || '';
+      const organizerName = org?.name || 'Organizer';
+
+      let statusLabel = 'Denied';
+      if (s.status === 'SUCCESS') statusLabel = 'Success';
+      else if (s.status === 'ALREADY_USED') statusLabel = 'Already Used';
+      else if (s.status === 'INVALID') statusLabel = 'Invalid Pass';
+
+      return {
+        _id: s._id,
+        id: ticketId,
+        ticket: ticketType,
+        time: s.createdAt,
+        status: statusLabel,
+        rawStatus: s.status,
+        user: userName,
+        userEmail: reg?.userId?.email || '',
+        userMobile: reg?.userId?.mobile || '',
+        event: eventTitle,
+        scannedBy: staffName,
+        scannedByName: staffName,
+        scannedByEmail: staffEmail,
+        organizer: organizerName,
+        organizerName: organizerName,
+        gateName: s.gateName || 'Main Gate',
+        notes: s.notes
+      };
+    });
+
+    res.json(formatted);
   } catch (error) {
     console.error('Staff scans error:', error);
     res.status(500).json({ message: 'Error fetching staff scans' });
   }
 };
+

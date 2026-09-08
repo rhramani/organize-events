@@ -1,7 +1,7 @@
 "use client";
 import React from 'react';
 import { motion } from 'framer-motion';
-import { Calendar, MapPin, User, Ticket as TicketIcon } from 'lucide-react';
+import { Calendar, MapPin, User } from 'lucide-react';
 
 interface PassCardProps {
   data: {

@@ -46,15 +46,17 @@ const LoginContent = () => {
       return;
     }
     setSignUpLoading(true);
-    const toastId = toast.loading("Creating organizer profile & dispatching mail...");
+    const toastId = toast.loading("Submitting registration request for administrator review...");
     try {
-      await axios.post('http://localhost:5000/api/organizer/register', signUpForm);
-      toast.success("Account created! Credentials sent to your email.", { id: toastId });
+      const res = await axios.post('http://localhost:5000/api/organizer/register', signUpForm);
+      toast.success(res.data?.message || "Application submitted! Once approved by admin, credentials will be sent to your email.", { 
+        id: toastId,
+        duration: 6000 
+      });
       
-      // Auto pre-fill the login identifier so they can sign in instantly
-      setFormData({ identifier: signUpForm.email, password: signUpForm.password });
+      // Switch to sign in view with notice
       setIsSignUp(false);
-      // Reset form
+      setFormData({ identifier: signUpForm.email, password: '' });
       setSignUpForm({ name: '', email: '', mobile: '', password: '' });
     } catch (err: any) {
       toast.error(err?.response?.data?.message || "Failed to register organizer account.", { id: toastId });
@@ -83,16 +85,19 @@ const LoginContent = () => {
 
       toast.success(`Welcome back, ${user.name}!`);
 
-      // Role-based redirection
+      // Role-based redirection (3 main roles: Admin, Organizer, Staff)
       setTimeout(() => {
-        if (user.role === 'SUPER_ADMIN') router.push('/dashboard');
+        if (user.role === 'ADMIN') router.push('/dashboard');
         else if (user.role === 'ORGANIZER') router.push('/organizer/dashboard');
         else if (user.role === 'STAFF') router.push('/gate');
         else router.push('/');
       }, 1000);
 
     } catch (error: any) {
-      toast.error(error.response?.data?.message || 'Login failed. Check your credentials.');
+      const message = error.response?.data?.message || 'Login failed. Check your credentials.';
+      toast.error(message, {
+        duration: error.response?.status === 403 ? 6000 : 4000
+      });
     } finally {
       setLoading(false);
     }
@@ -101,12 +106,12 @@ const LoginContent = () => {
   const [showContact, setShowContact] = useState(false);
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-50 px-6 pt-20">
+    <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4 sm:px-6 pt-16 sm:pt-20 pb-12">
       <div className="max-w-md w-full">
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
-          className="glass-card p-10 border-black/5"
+          className="glass-card p-6 sm:p-10 border-black/5 rounded-2xl sm:rounded-[2.5rem]"
         >
 
           <div className="text-center mb-8">
@@ -151,7 +156,7 @@ const LoginContent = () => {
                   <input 
                     type="text" 
                     required
-                    placeholder="admin@gmail.com"
+                    placeholder="abc@gmail.com"
                     value={formData.identifier}
                     onChange={(e) => setFormData({...formData, identifier: e.target.value})}
                     className="w-full bg-slate-50 border border-black/5 rounded-2xl py-4 pl-12 pr-4 focus:border-primary text-slate-900 font-medium outline-none transition-all"
@@ -213,7 +218,7 @@ const LoginContent = () => {
                   <input 
                     type="email" 
                     required
-                    placeholder="partner@company.com"
+                    placeholder="abc@gmail.com"
                     value={signUpForm.email}
                     onChange={(e) => setSignUpForm({...signUpForm, email: e.target.value})}
                     className="w-full bg-slate-50 border border-black/5 rounded-2xl py-3.5 pl-12 pr-4 focus:border-primary text-slate-900 font-medium outline-none transition-all text-sm"
@@ -305,14 +310,10 @@ const LoginContent = () => {
                   <p className="text-slate-500 font-medium text-sm mb-8">Please reach out to our support team or your event organizer to create an account.</p>
                   
                   <div className="space-y-4">
-                    <a href="mailto:support@eventpass.pro" className="flex items-center gap-4 p-4 bg-slate-50 rounded-2xl border border-black/5 hover:border-primary/30 transition-all group">
+                    <a href="mailto:kurminfotech1@gmail.com" className="flex items-center gap-4 p-4 bg-slate-50 rounded-2xl border border-black/5 hover:border-primary/30 transition-all group">
                        <Mail className="w-5 h-5 text-slate-400 group-hover:text-primary" />
-                       <span className="font-bold text-slate-900">support@eventpass.pro</span>
+                       <span className="font-bold text-slate-900">kurminfotech1@gmail.com</span>
                     </a>
-                    <div className="flex items-center gap-4 p-4 bg-slate-50 rounded-2xl border border-black/5">
-                       <Phone className="w-5 h-5 text-slate-400" />
-                       <span className="font-bold text-slate-900">+91 98765 43210</span>
-                    </div>
                   </div>
 
                   <button 
